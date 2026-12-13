@@ -1,0 +1,31 @@
+name: Revisar permisos (solo lectura)
+on:
+  push:
+    branches: [intercambio]
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Probar permisos
+        run: |
+          probar() {
+            nombre=$1; shift
+            if "$@" >/dev/null 2>err.txt; then echo "$nombre: SI"
+            elif grep -qiE 'AccessDenied|not authorized|UnauthorizedOperation' err.txt; then echo "$nombre: NO"
+            else echo "$nombre: otro error ($(grep -oE '\([A-Za-z]+\)' err.txt | head -1))"; fi
+          }
+          probar cloudformation aws cloudformation describe-stacks
+          probar lambda aws lambda list-functions --max-items 1
+          probar dynamodb aws dynamodb list-tables --max-items 1
+          probar apigateway aws apigatewayv2 get-apis
+          probar acm aws acm list-certificates
+          probar route53 aws route53 list-hosted-zones
+          probar iam-roles aws iam list-roles --max-items 1
+          probar s3-buckets aws s3api list-buckets
