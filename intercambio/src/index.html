@@ -724,7 +724,8 @@
   // «Irma (Rojos)», o solo «Rojos» cuando el organizador eligió el equipo sin que nadie tocara el timbre.
   const whoText = (data, name, teamId) => (!name || name === teamName(data, teamId) ? teamName(data, teamId) : `${name} (${teamName(data, teamId)})`);
   const resultText = (data, cur) => {
-    if (!cur.result) return 'Nadie acertó. No se suman puntos.';
+    if (cur.result === undefined) return ''; // solo se mostró la respuesta: no se dice nada del resultado
+    if (!cur.result) return 'Nadie acertó. No se suman puntos.'; // todos fallaron
     const team = teamName(data, cur.result.team);
     const who = whoText(data, cur.result.name, cur.result.team);
     if (cur.result.correct === false) return data.penalty ? `${who} falló. ${team} pierde ${cur.value} puntos.` : `${who} falló. ${team} no suma puntos.`;
@@ -799,7 +800,7 @@
         cur.status === 'open' ? el('p', { className: 'center big', textContent: cur.locked.length ? '¡Robo de puntos! Pueden contestar los equipos que no han fallado.' : '¡Timbre abierto!' }) : null,
         cur.status === 'answering' ? el('p', { className: 'center big', textContent: `🔔 ${whoText(data, cur.buzz.name, cur.buzz.team)} tocó el timbre` }) : null,
         cur.status === 'done' || cur.shown ? el('p', { className: 'center big answer', textContent: `Respuesta: ${cur.a}` }) : null,
-        cur.status === 'done' ? el('p', { className: 'center big result', textContent: resultText(data, cur) }) : null,
+        cur.status === 'done' && resultText(data, cur) ? el('p', { className: 'center big result', textContent: resultText(data, cur) }) : null,
       ] : [];
       const nodes = [title, scoreboard(data, null)];
       if (!screen) nodes.push(card(el('p', { className: 'note center', textContent: !session ? 'Estás viendo el tablero. Entra con tu cuenta para jugar.' : 'No estás asignado a esta partida. Pídele al organizador que te agregue.' })));
@@ -832,7 +833,7 @@
       if (cur.status === 'answering') {
         parts.push(el('p', { className: 'center big', textContent: `${whoText(data, cur.buzz.name, cur.buzz.team)} va a contestar${cur.buzz.team === me.team ? ' ¡Tu equipo!' : ''}` }));
       }
-      if (cur.status === 'done') parts.push(el('p', { className: 'center big', textContent: resultText(data, cur) }));
+      if (cur.status === 'done' && resultText(data, cur)) parts.push(el('p', { className: 'center big', textContent: resultText(data, cur) }));
       nodes.push(card(...parts));
     }
     root.replaceChildren(el('div', { className: 'phone' }, ...nodes));
@@ -893,7 +894,8 @@
         // Esta pantalla puede estar proyectada: la respuesta no se ve hasta mostrarla.
         cur.status === 'done' || cur.shown ? el('p', { className: 'center big answer', textContent: `Respuesta: ${cur.a}` }) : null,
       ];
-      const row = (...buttons) => el('div', { className: 'row' }, ...buttons);
+      // Con el Asistente abierto, el Tablero solo muestra: los botones están en el Asistente.
+      const row = (...buttons) => (data.assistant ? null : el('div', { className: 'row' }, ...buttons));
       if (cur.status === 'reading') {
         parts.push(row(button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft'), button('Cancelar pregunta', act('close'), 'soft')));
       } else if (cur.status === 'open') {
@@ -912,12 +914,12 @@
           ));
         }
       } else {
-        if (cur.result || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
+        if (cur.result !== undefined || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
         // Respuesta ya revelada y sin resultado: con Asistente se califica allá; sin él, aquí.
         if (!cur.result && data.teams.length) {
           if (!data.assistant) parts.push(...awardBlock(data, cur, act));
         }
-        parts.push(row(...(cur.result ? [] : [button('Abrir timbre', act('open'))]), button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
+        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
     } else {
@@ -976,9 +978,9 @@
         ));
         if (!cur.shown) parts.push(row(button('Mostrar respuesta en pantalla', act('reveal'), 'soft')));
       } else {
-        if (cur.result || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
+        if (cur.result !== undefined || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
         else parts.push(...awardBlock(data, cur, act));
-        parts.push(row(...(cur.result ? [] : [button('Abrir timbre', act('open'))]), button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
+        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       nodes.push(card(...parts));
     }
