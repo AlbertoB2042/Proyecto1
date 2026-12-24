@@ -548,11 +548,40 @@ test('jeopardy: sorteo de equipos por bombos, nombre por nombre', async () => {
     const step = await j('sorteo-next', {});
     assert.equal(step.sorteo.shown, n);
     assert.equal(step.sorteo.drawn.length, n);
-    teamsOfDrawn.push(step.sorteo.drawn.at(-1).team);
+    teamsOfDrawn.push(step.sorteo.drawn.at(-1));
   }
-  assert.equal(new Set(teamsOfDrawn.slice(0, 2)).size, 2, 'los de un mismo bombo van a equipos distintos');
+  const byName = Object.fromEntries(teamsOfDrawn.map((x) => [x.name, x.team]));
+  assert.notEqual(byName.Ana, byName.Beto, 'los de un mismo bombo van a equipos distintos aunque salgan en cualquier orden');
   assert.equal((await j('sorteo-next', {})).status, 409);
   assert.ok((await j('state', {})).players.every((p) => p.team), 'todos con equipo');
   assert.equal((await j('sorteo-end', {})).sorteo, null);
   assert.equal((await state()).sorteo, null);
+});
+
+test('jeopardy: el sorteo mezcla el orden de salida pero cada bombo queda parejo entre equipos', async () => {
+  const { j, call } = await (async () => { const c = await jeopardySetup(); return { j: c.j, call: c.call }; })();
+  const people = [];
+  for (let g = 1; g <= 4; g++) for (let k = 0; k < 3; k++) people.push([`P${g}${k}`, g]);
+  for (const [name, group] of people) {
+    await call('register', { name, pin: '1234' });
+    await j('assign', { name, in: true, team: '' });
+    await j('group-set', { name, group });
+  }
+  let mixed = false;
+  for (let round = 0; round < 8; round++) {
+    const started = await j('sorteo-start', { names: ['A', 'B', 'C'] });
+    assert.equal(started.sorteo.total, 12 + 0 * round, 'solo quienes tienen bombo');
+    let last;
+    for (let n = 0; n < 12; n++) last = await j('sorteo-next', {});
+    const drawn = last.sorteo.drawn;
+    const groupOf = Object.fromEntries(people);
+    for (const team of new Set(drawn.map((x) => x.team))) {
+      const groups = drawn.filter((x) => x.team === team).map((x) => groupOf[x.name]).sort();
+      assert.deepEqual(groups, [1, 2, 3, 4], 'cada equipo recibe uno de cada bombo');
+    }
+    const order = drawn.map((x) => groupOf[x.name]);
+    if (order.slice(0, 4).some((g, i, a) => g !== a[0])) mixed = true;
+    await j('sorteo-end', {});
+  }
+  assert.ok(mixed, 'en alguna ronda los primeros nombres no son todos del mismo bombo');
 });

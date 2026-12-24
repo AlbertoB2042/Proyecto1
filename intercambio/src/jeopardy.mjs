@@ -118,8 +118,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       sorteo: state.sorteo && {
         total: state.sorteo.plan.length,
         shown: state.sorteo.shown,
-        drawn: state.sorteo.plan.slice(0, state.sorteo.shown).map((x) => ({ name: x.name, team: state.teams[x.team]?.id, bombo: x.bombo })),
-        nextBombo: state.sorteo.plan[state.sorteo.shown]?.bombo ?? null,
+        drawn: state.sorteo.plan.slice(0, state.sorteo.shown).map((x) => ({ name: x.name, team: state.teams[x.team]?.id })),
       },
       current: current && {
         c: current.c,
@@ -477,7 +476,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       }),
 
     // Sorteo de equipos «como en el Mundial»: deja los equipos vacíos y prepara el orden en que saldrán los nombres.
-    // Cada bombo (grupo) se revuelve y se reparte de uno en uno entre los equipos. Quien no tiene bombo no entra.
+    // Cada bombo (grupo) se reparte parejo entre los equipos, pero los nombres salen de la tómbola en cualquier orden.
+    // Quien no tiene bombo no entra.
     '/api/admin/jeopardy/sorteo-start': (store, body) => {
       if (!Array.isArray(body.names) || body.names.length < 2 || body.names.length > LIMITS.teams) throw new AppError(400, `Pon entre 2 y ${LIMITS.teams} equipos.`);
       const names = body.names.map(cleanName);
@@ -499,6 +499,11 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
             [people[i], people[j]] = [people[j], people[i]];
           }
           for (const name of people) plan.push({ name, team: turn++ % names.length, bombo });
+        }
+        // El reparto ya quedó parejo por bombo; el orden en que salen los nombres de la tómbola es al azar entre todos.
+        for (let i = plan.length - 1; i > 0; i--) {
+          const j = randomInt(i + 1);
+          [plan[i], plan[j]] = [plan[j], plan[i]];
         }
         state.teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
         for (const member of Object.values(state.members)) member.team = null;

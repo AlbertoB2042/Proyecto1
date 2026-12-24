@@ -312,10 +312,10 @@
     const btn = document.getElementById('music-btn');
     const paint = () => { btn.textContent = wanted ? '🔊 Música' : '🔇 Música'; };
     const volume = () => { if (audio) audio.volume = quiet ? 0.08 : 0.3; };
+    // Se reproduce directo desde /musica.ogg: así `play()` sale dentro del mismo toque que abrió la pantalla.
     async function play() {
       if (!audio) {
-        const blob = await (await fetch('/musica.ogg')).blob();
-        audio = new Audio(URL.createObjectURL(blob));
+        audio = new Audio('/musica.ogg');
         audio.loop = true;
       }
       volume();
@@ -327,6 +327,13 @@
       try { if (wanted) await play(); else audio?.pause(); } catch { wanted = false; paint(); }
     };
     return {
+      // Al entrar al Tablero empieza sola (el navegador la deja porque viene de un toque); si no, queda el botón.
+      async start() {
+        if (wanted) return;
+        wanted = true;
+        paint();
+        try { await play(); } catch { wanted = false; paint(); }
+      },
       // Al salir del Tablero se apaga (hay que volver a encenderla al regresar).
       stop() { wanted = false; audio?.pause(); paint(); },
       quiet(on) { quiet = on; volume(); },
@@ -950,6 +957,7 @@
     const content = el('div');
     document.body.classList.add('host', 'proj');
     menuBtn.textContent = '☰ Menú';
+    if (!assistantOn) music.start(); // en el celular del Asistente no suena
     shell('partida').replaceChildren(el('h2', {}, 'Partida: ', partidaPicker(showHost)), content, el('div', { className: 'center' },
       button('Ver como jugador', () => { say(); showPartidas(); }, 'link'),
       button('Reiniciar partida', (e) => {
@@ -1080,7 +1088,9 @@
       head,
       el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id).map((x) => el('li', { className: x === last ? 'fresh' : '', textContent: x.name }))));
     });
-    const balls = Array.from({ length: Math.min(12, Math.max(3, sorteo.total - sorteo.shown)) }, (_, i) => el('span', { className: 'ball', style: `--a:${(360 / 12) * i}deg; --c:${i % 4}` }));
+    // Una bolita por cada persona que todavía no ha salido.
+    const left = sorteo.total - sorteo.shown;
+    const balls = Array.from({ length: left }, (_, i) => el('span', { className: 'ball', style: `--a:${(360 / left) * i}deg; --c:${i % 4}` }));
     const lock = announcing ? drawLock - Date.now() : 0;
     const next = button(finished ? '¡A jugar!' : '🎱 Sacar nombre', (e) => act(finished ? 'sorteo-end' : 'sorteo-next')(e));
     if (lock > 0) { next.disabled = true; setTimeout(() => { next.disabled = false; }, lock); }
