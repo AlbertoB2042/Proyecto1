@@ -82,6 +82,7 @@
   }
   .tiles { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
   @media (min-width:800px) { .tiles { grid-template-columns:repeat(3, minmax(0,1fr)); } }
+  @media (min-width:600px) { .tiles.two { grid-template-columns:repeat(2, minmax(0,1fr)); max-width:640px; margin:0 auto; } }
   button.tile { display:flex; flex-direction:column; align-items:center; gap:6px; padding:32px 20px; text-align:center; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:14px; box-shadow:0 8px 24px rgba(94,21,122,.15); }
   button.tile:hover { border-color:var(--violet); background:#fff; }
   button.tile .icon { font-size:3rem; line-height:1.1; }
@@ -659,7 +660,17 @@
     clearInterval(timer);
     timer = tickNow = null;
   }
+  let assistantOn = false;
+  const assistantOff = () => {
+    if (!assistantOn) return;
+    assistantOn = false;
+    api('admin/jeopardy/assistant-ping', { ...hostAuth(), off: true }).catch(() => {});
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) assistantOff(); else if (document.querySelector('.phone.assistant')) assistantOn = true; });
+  addEventListener('pagehide', assistantOff);
+
   function leave() {
+    assistantOff();
     view.className = '';
     stopPoll();
   }
@@ -939,10 +950,11 @@
     track({ r: 'assistant' });
     const content = el('div');
     shell('asistente').replaceChildren(el('h2', {}, 'Asistente: ', partidaPicker(showAssistant)), content);
-    let lastPing = 0;
-    // Avisa cada pocos segundos que el Asistente sigue abierto (si la pantalla se oculta, deja de avisar y el tablero vuelve a calificar solo).
+    // Avisa en cada vuelta (cada 2 s) que el Asistente sigue abierto. Si se sale o la pantalla se oculta deja de avisar
+    // (y al salir avisa que se cerró), así que a los pocos segundos el Tablero vuelve a calificar solo.
+    assistantOn = true;
     startPoll(async () => {
-      if (Date.now() - lastPing > 5000) { lastPing = Date.now(); api('admin/jeopardy/assistant-ping', hostAuth()).catch(() => {}); }
+      await api('admin/jeopardy/assistant-ping', hostAuth()).catch(() => {});
       return api('admin/jeopardy/state', hostAuth());
     }, (data, push) => renderAssistant(content, data, push));
   }
@@ -953,7 +965,8 @@
     const row = (...buttons) => el('div', { className: 'row' }, ...buttons);
     const nodes = [scoreboard(data, null)];
     if (!cur) {
-      nodes.push(card(el('p', { className: 'center note', textContent: 'Esperando que se elija una pregunta en el tablero.' })));
+      // Sin pregunta abierta, el Asistente también elige la casilla: se maneja todo desde el celular, sin depender del Tablero.
+      nodes.push(card(boardNode(data, (c, r, e) => act('pick', { c, r })(e))));
     } else {
       const parts = [
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
@@ -984,7 +997,7 @@
       }
       nodes.push(card(...parts));
     }
-    root.replaceChildren(el('div', { className: 'phone' }, ...nodes));
+    root.replaceChildren(el('div', { className: 'phone assistant' }, ...nodes));
   }
 
   // Al entrar, el organizador de la partida elige qué pantalla va a usar.
@@ -993,12 +1006,12 @@
     leave();
     setMenu('jeopardy');
     track({ r: 'choice' });
-    view.className = 'narrow';
+    view.className = '';
     const option = (icon, title, what, go) => el('button', { type: 'button', className: 'tile', onclick: () => { say(); go(); } },
       el('span', { className: 'icon', textContent: icon }), el('span', { className: 'title', textContent: title }), el('span', { className: 'what', textContent: what }));
     view.replaceChildren(
       el('p', { className: 'center', textContent: `Hola, ${session.canonical ?? session.name}. ¿Qué vas a usar?` }),
-      el('div', { className: 'tiles' },
+      el('div', { className: 'tiles two' },
         option('📺', 'Tablero', 'La pantalla que se proyecta: tablero y preguntas, sin la respuesta.', () => showHost()),
         option('🕵️', 'Asistente', 'Privada, para tu celular: muestra la respuesta y califica.', () => showAssistant()),
       ),

@@ -126,12 +126,12 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         status: current.status,
         buzz: current.buzz,
         locked: current.locked,
-        result: current.result ?? null,
+        result: current.result, // sin resultado = solo se mostró la respuesta; null = todos fallaron
       },
     };
   }
 
-  const ASSISTANT_MS = 12_000; // el Asistente avisa cada pocos segundos que sigue abierto
+  const ASSISTANT_MS = 6_000; // el Asistente avisa cada pocos segundos que sigue abierto
   const assistantOpen = (state) => Date.now() - (state.assistantAt ?? 0) < ASSISTANT_MS;
   const teamOf = (state, id) => state.teams.find((t) => t.id === id);
   const playing = (state, status) => {
@@ -488,7 +488,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
     // El Asistente (pantalla privada del organizador) avisa que sigue abierto.
     '/api/admin/jeopardy/assistant-ping': (store, body) =>
       admin(store, body, (state) => {
-        state.assistantAt = Date.now();
+        state.assistantAt = body.off === true ? 0 : Date.now();
       }),
 
     // Acertó o falló. Con un Asistente abierto se califica sin mostrar la respuesta en el tablero; sin Asistente,
