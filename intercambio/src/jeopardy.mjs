@@ -114,6 +114,13 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       organizers: admin ? Object.values(state.organizers ?? {}) : undefined,
       // ¿Hay un Asistente abierto? Con uno abierto, el organizador ve la respuesta ahí y califica sin mostrarla en el tablero.
       assistant: admin ? assistantOpen(state) : undefined,
+      // Sorteo de equipos en curso: solo se ven los nombres que ya salieron de la tómbola.
+      sorteo: state.sorteo && {
+        total: state.sorteo.plan.length,
+        shown: state.sorteo.shown,
+        drawn: state.sorteo.plan.slice(0, state.sorteo.shown).map((x) => ({ name: x.name, team: state.teams[x.team]?.id, bombo: x.bombo })),
+        nextBombo: state.sorteo.plan[state.sorteo.shown]?.bombo ?? null,
+      },
       current: current && {
         c: current.c,
         r: current.r,
@@ -467,6 +474,56 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           }
           for (const member of people) member.team = state.teams[turn++ % state.teams.length].id;
         }
+      }),
+
+    // Sorteo de equipos «como en el Mundial»: deja los equipos vacíos y prepara el orden en que saldrán los nombres.
+    // Cada bombo (grupo) se revuelve y se reparte de uno en uno entre los equipos. Quien no tiene bombo no entra.
+    '/api/admin/jeopardy/sorteo-start': (store, body) => {
+      if (!Array.isArray(body.names) || body.names.length < 2 || body.names.length > LIMITS.teams) throw new AppError(400, `Pon entre 2 y ${LIMITS.teams} equipos.`);
+      const names = body.names.map(cleanName);
+      if (new Set(names.map(nameKey)).size !== names.length) throw new AppError(400, 'Los equipos no pueden repetir nombre.');
+      return admin(store, body, (state) => {
+        if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
+        const bombos = new Map();
+        for (const member of Object.values(state.members)) {
+          if (!member.group) continue;
+          if (!bombos.has(member.group)) bombos.set(member.group, []);
+          bombos.get(member.group).push(member.name);
+        }
+        if (!bombos.size) throw new AppError(409, 'Nadie tiene bombo (grupo) todavía: asígnalo en «Equipos y jugadores».');
+        const plan = [];
+        let turn = randomInt(names.length);
+        for (const [bombo, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
+          for (let i = people.length - 1; i > 0; i--) {
+            const j = randomInt(i + 1);
+            [people[i], people[j]] = [people[j], people[i]];
+          }
+          for (const name of people) plan.push({ name, team: turn++ % names.length, bombo });
+        }
+        state.teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
+        for (const member of Object.values(state.members)) member.team = null;
+        state.used = {};
+        state.current = null;
+        state.sorteo = { plan, shown: 0 };
+      });
+    },
+
+    // Saca el siguiente nombre de la tómbola y lo mete a su equipo.
+    '/api/admin/jeopardy/sorteo-next': (store, body) =>
+      admin(store, body, (state) => {
+        const sorteo = state.sorteo;
+        if (!sorteo) throw new AppError(409, 'No hay un sorteo en curso.');
+        if (sorteo.shown >= sorteo.plan.length) throw new AppError(409, 'Ya salieron todos los nombres.');
+        const draw = sorteo.plan[sorteo.shown++];
+        const member = state.members[nameKey(draw.name)];
+        if (member) member.team = state.teams[draw.team].id;
+      }),
+
+    // Termina el sorteo (cuando ya salieron todos) y deja ver el tablero.
+    '/api/admin/jeopardy/sorteo-end': (store, body) =>
+      admin(store, body, (state) => {
+        if (state.sorteo && state.sorteo.shown < state.sorteo.plan.length) throw new AppError(409, 'Faltan nombres por salir.');
+        state.sorteo = null;
       }),
 
     // Arma los equipos de una vez: nombres (2 a 8) y a qué equipo va cada persona (posición en la lista de nombres).

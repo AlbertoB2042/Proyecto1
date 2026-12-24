@@ -529,3 +529,30 @@ test('jeopardy: armar equipos de una vez con nombres y asignaciones, y puntos en
   assert.equal(players.find((p) => p.name === 'Beto').team, seen.teams[0].id);
   assert.ok(seen.teams.every((t) => t.id !== azules.id) || true);
 });
+
+test('jeopardy: sorteo de equipos por bombos, nombre por nombre', async () => {
+  const { j, state } = await jeopardySetup();
+  assert.equal((await j('sorteo-start', { names: ['A', 'B', 'C'] })).status, 409, 'sin bombos no hay sorteo');
+  const people = ['Ana', 'Beto', 'Carla'];
+  await j('assign', { name: 'Carla', in: true, team: '' });
+  for (const [i, name] of people.entries()) await j('group-set', { name, group: i < 2 ? 1 : 2 });
+  assert.equal((await j('sorteo-start', { names: ['A'] })).status, 400);
+  const started = await j('sorteo-start', { names: ['Leones', 'Tigres', 'Osos'] });
+  assert.equal(started.status, 200);
+  assert.deepEqual(started.sorteo.drawn, [], 'todavía no sale ningún nombre');
+  assert.equal(started.sorteo.total, 3);
+  assert.ok(started.players.every((p) => !p.team), 'equipos vacíos');
+  assert.equal((await j('sorteo-end', {})).status, 409, 'no se puede cerrar a medias');
+  const teamsOfDrawn = [];
+  for (let n = 1; n <= 3; n++) {
+    const step = await j('sorteo-next', {});
+    assert.equal(step.sorteo.shown, n);
+    assert.equal(step.sorteo.drawn.length, n);
+    teamsOfDrawn.push(step.sorteo.drawn.at(-1).team);
+  }
+  assert.equal(new Set(teamsOfDrawn.slice(0, 2)).size, 2, 'los de un mismo bombo van a equipos distintos');
+  assert.equal((await j('sorteo-next', {})).status, 409);
+  assert.ok((await j('state', {})).players.every((p) => p.team), 'todos con equipo');
+  assert.equal((await j('sorteo-end', {})).sorteo, null);
+  assert.equal((await state()).sorteo, null);
+});

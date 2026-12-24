@@ -96,6 +96,24 @@
     header.open #menu { display:flex; }
     #menu button { padding:12px 18px; font-size:1rem; text-align:left; }
   }
+  .tombola-box { display:grid; justify-items:center; gap:8px; margin:12px 0 20px; }
+  .tombola { width:170px; height:170px; border-radius:50%; border:6px solid var(--violet); background:radial-gradient(circle at 35% 30%, #fff, var(--lavender)); overflow:hidden; box-shadow:0 8px 24px rgba(94,21,122,.25); }
+  .drum { position:relative; width:100%; height:100%; animation:spin 4s linear infinite; }
+  .drum .ball { position:absolute; top:50%; left:50%; width:26px; height:26px; margin:-13px; border-radius:50%; transform:rotate(var(--a)) translateY(-52px); background:hsl(calc(var(--c) * 70 + 270) 70% 45%); box-shadow:inset -4px -4px 0 rgba(0,0,0,.2); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .sorteo-teams { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px; }
+  .sorteo-team { min-height:200px; padding:12px 14px; background:var(--card); border:2px solid var(--line); border-radius:14px; box-shadow:0 8px 24px rgba(94,21,122,.15); }
+  .team-head { display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:6px; }
+  .team-head h3 { cursor:pointer; }
+  .sorteo-team h3 { margin:0; text-align:center; color:var(--accent); font-size:clamp(1.1rem, 2vw, 1.8rem); }
+  .sorteo-team li { padding:6px 0; font-size:clamp(1rem, 1.6vw, 1.5rem); font-weight:600; }
+  .sorteo-team li.fresh { color:var(--accent); animation:pop .6s ease-out; }
+  @keyframes pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
+  .draw-pop { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:rgba(30,20,50,.55); pointer-events:none; }
+  .draw-ball { display:grid; gap:6px; padding:44px 56px; text-align:center; color:#fff; background:linear-gradient(135deg, var(--violet), var(--violet-hover)); border-radius:50%; aspect-ratio:1; align-content:center; min-width:min(70vw, 420px); animation:drop .8s cubic-bezier(.2,1.4,.4,1); }
+  .draw-ball strong { font-size:clamp(1.8rem, 5vw, 3.6rem); line-height:1.1; }
+  .draw-ball span { font-size:clamp(1.2rem, 3vw, 2.2rem); opacity:.9; }
+  @keyframes drop { from { transform:translateY(-60vh) scale(.4); opacity:0; } to { transform:none; opacity:1; } }
   .names { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin:8px 0; }
   input.count { width:90px; }
   ul.bombos li { padding:6px 0; }
@@ -967,6 +985,7 @@
         button(`+${data.step}`, act('score', { team: team.id, delta: data.step }), 'soft small'),
       )),
     ];
+    if (data.sorteo || !data.teams.length) return renderSorteo(root, data, act);
     let modal = null;
     music.quiet(!!cur);
     if (cur) {
@@ -1018,6 +1037,75 @@
       : act('pick', { c, r })(e)))), nodes), ...(modal ? [modal] : []));
   }
 
+  // Sorteo de equipos «como en el Mundial»: equipos vacíos y una tómbola saca un nombre a la vez.
+  let sorteoSetup = { names: ['Equipo 1', 'Equipo 2', 'Equipo 3'] };
+  let seenDraws = null; // cuántos nombres había la última vez que se dibujó (para anunciar solo el nuevo)
+  let drawLock = 0; // hasta cuándo se espera la animación antes de dejar sacar otro nombre
+  function renderSorteo(root, data, act) {
+    music.quiet(false);
+    const sorteo = data.sorteo;
+    if (!sorteo) {
+      seenDraws = null;
+      const nameInputs = sorteoSetup.names.map((value, i) => {
+        const input = el('input', { value, maxLength: 40, ariaLabel: `Nombre del equipo ${i + 1}` });
+        input.oninput = () => { sorteoSetup.names[i] = input.value; };
+        return input;
+      });
+      const count = el('input', { className: 'count', type: 'number', min: 2, max: 8, value: String(sorteoSetup.names.length), ariaLabel: 'Cantidad de equipos' });
+      count.onchange = () => {
+        const n = Math.min(8, Math.max(2, Number(count.value) || 2));
+        sorteoSetup.names = Array.from({ length: n }, (_, i) => sorteoSetup.names[i] ?? `Equipo ${i + 1}`);
+        renderSorteo(root, data, act);
+      };
+      const bombos = new Map();
+      for (const player of data.players) {
+        if (!player.group) continue;
+        if (!bombos.has(player.group)) bombos.set(player.group, []);
+        bombos.get(player.group).push(player.name);
+      }
+      root.replaceChildren(card(
+        el('h2', { className: 'center', textContent: 'Sorteo de equipos' }),
+        el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Cantidad de equipos:' }), count),
+        el('div', { className: 'names' }, ...nameInputs),
+        bombos.size
+          ? el('ul', { className: 'bombos' }, ...[...bombos].sort((x, y) => x[0] - y[0]).map(([n, people]) => el('li', { textContent: `Bombo ${n}: ${people.join(', ')}` })))
+          : el('p', { className: 'note center', textContent: 'Nadie tiene bombo todavía: asígnalo en «Equipos y jugadores».' }),
+        el('div', { className: 'center' }, button('Preparar sorteo', (e) => act('sorteo-start', { names: sorteoSetup.names })(e))),
+      ));
+      return;
+    }
+    // Anuncio del nombre que acaba de salir (solo cuando sale uno nuevo, no al recargar la página).
+    const last = sorteo.drawn.at(-1);
+    if (seenDraws !== null && sorteo.shown > seenDraws && last) drawLock = Date.now() + 3000;
+    seenDraws = sorteo.shown;
+    const announcing = Date.now() < drawLock && last;
+    const teamName = (id) => data.teams.find((t) => t.id === id)?.name ?? '';
+    const finished = sorteo.shown >= sorteo.total;
+    const columns = data.teams.map((team) => {
+      const head = el('div', { className: 'team-head' });
+      const rename = () => editName(head, team.name, (next, ok) => act('team-rename', { id: team.id, name: next })({ target: ok }));
+      head.append(el('h3', { textContent: team.name, title: 'Toca para cambiar el nombre', onclick: rename }), button('✎', rename, 'soft small'));
+      return el('div', { className: 'sorteo-team' },
+      head,
+      el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id).map((x) => el('li', { className: x === last ? 'fresh' : '', textContent: x.name }))));
+    });
+    const balls = Array.from({ length: Math.min(12, Math.max(3, sorteo.total - sorteo.shown)) }, (_, i) => el('span', { className: 'ball', style: `--a:${(360 / 12) * i}deg; --c:${i % 4}` }));
+    const lock = announcing ? drawLock - Date.now() : 0;
+    const next = button(finished ? '¡A jugar!' : '🎱 Sacar nombre', (e) => act(finished ? 'sorteo-end' : 'sorteo-next')(e));
+    if (lock > 0) { next.disabled = true; setTimeout(() => { next.disabled = false; }, lock); }
+    const overlay = announcing ? el('div', { className: 'draw-pop', id: 'draw-pop' },
+      el('div', { className: 'draw-ball' }, el('strong', { textContent: last.name }), el('span', { textContent: `→ ${teamName(last.team)}` }))) : null;
+    if (overlay) setTimeout(() => document.getElementById('draw-pop')?.remove(), lock);
+    root.replaceChildren(
+      el('h2', { className: 'center', textContent: 'Sorteo de equipos' }),
+      el('div', { className: 'tombola-box' },
+        el('div', { className: 'tombola' }, el('div', { className: 'drum' }, ...balls)),
+        el('p', { className: 'center big', textContent: finished ? '¡Equipos listos!' : `Bombo ${sorteo.nextBombo} · faltan ${sorteo.total - sorteo.shown}` }),
+        el('div', { className: 'center' }, next)),
+      el('div', { className: 'sorteo-teams' }, ...columns),
+      ...(overlay ? [overlay] : []));
+  }
+
   // --- Asistente: pantalla privada del organizador (en su celular). Muestra la respuesta y califica; el tablero no la enseña ---
   function showAssistant() {
     if (panel !== 'game') return session ? goJeopardy() : goOrganizador();
@@ -1038,6 +1126,17 @@
     const act = (path, extra) => (e) => run(e.target, async () => push(await api('admin/jeopardy/' + path, { ...hostAuth(), ...extra })));
     const cur = data.current;
     const row = (...buttons) => el('div', { className: 'row' }, ...buttons);
+    if (data.sorteo) {
+      const sorteo = data.sorteo;
+      const finished = sorteo.shown >= sorteo.total;
+      const last = sorteo.drawn.at(-1);
+      root.replaceChildren(el('div', { className: 'phone assistant' }, card(
+        el('h3', { className: 'center', textContent: 'Sorteo de equipos' }),
+        el('p', { className: 'center big', textContent: finished ? '¡Equipos listos!' : `Bombo ${sorteo.nextBombo} · faltan ${sorteo.total - sorteo.shown}` }),
+        last ? el('p', { className: 'center note', textContent: `Último: ${last.name} → ${data.teams.find((t) => t.id === last.team)?.name ?? ''}` }) : null,
+        row(button(finished ? '¡A jugar!' : '🎱 Sacar nombre', act(finished ? 'sorteo-end' : 'sorteo-next'))))));
+      return;
+    }
     const nodes = [scoreboard(data, null)];
     if (!cur) {
       // Sin pregunta abierta, el Asistente también elige la casilla: se maneja todo desde el celular, sin depender del Tablero.
@@ -1108,90 +1207,11 @@
     const isAdmin = panel === 'admin';
     let registered = [];
     let pending = [];
-    // Armado de equipos al azar con bombos: cantidad, nombres y la propuesta (aún sin guardar).
-    let setup = { count: 0, names: [], plan: null };
     const setPlayers = (id, players) => {
       const entry = partidasCache.find((x) => x.id === id);
       if (entry) entry.players = players.map((x) => x.name ?? x);
     };
     const reload = async () => draw(await api('admin/jeopardy/state', hostAuth()));
-    const shuffle = (list) => {
-      for (let i = list.length - 1; i > 0; i--) {
-        const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
-        [list[i], list[j]] = [list[j], list[i]];
-      }
-      return list;
-    };
-    // Cada grupo es un «bombo»: se revuelve y se reparte de uno en uno entre los equipos, así quedan parejos.
-    // Quien no tiene bombo no entra al sorteo.
-    const deal = (players, count) => {
-      const bombos = new Map();
-      for (const player of players) {
-        if (!player.group) continue;
-        if (!bombos.has(player.group)) bombos.set(player.group, []);
-        bombos.get(player.group).push(player.name);
-      }
-      const teams = Array.from({ length: count }, () => []);
-      let turn = crypto.getRandomValues(new Uint32Array(1))[0] % count;
-      for (const [, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
-        for (const person of shuffle(people)) teams[turn++ % count].push(person);
-      }
-      return teams;
-    };
-    function setupCard(data, change, call) {
-      if (!setup.count) {
-        setup.count = Math.max(2, data.teams.length || 2);
-        setup.names = Array.from({ length: setup.count }, (_, i) => data.teams[i]?.name ?? `Equipo ${i + 1}`);
-      }
-      const bombos = new Map();
-      const sinBombo = [];
-      for (const player of data.players) {
-        if (!player.group) { sinBombo.push(player.name); continue; }
-        if (!bombos.has(player.group)) bombos.set(player.group, []);
-        bombos.get(player.group).push(player.name);
-      }
-      const redraw = () => draw(data);
-      const count = el('input', { className: 'count', type: 'number', min: 2, max: 8, value: String(setup.count), ariaLabel: 'Cantidad de equipos' });
-      count.onchange = () => {
-        const n = Math.min(8, Math.max(2, Number(count.value) || 2));
-        setup.names = Array.from({ length: n }, (_, i) => setup.names[i] ?? `Equipo ${i + 1}`);
-        setup.count = n;
-        setup.plan = null;
-        redraw();
-      };
-      const nameInputs = setup.names.map((value, i) => {
-        const input = el('input', { value, maxLength: 40, ariaLabel: `Nombre del equipo ${i + 1}` });
-        input.oninput = () => { setup.names[i] = input.value; };
-        return input;
-      });
-      const bombosList = [...bombos].sort((x, y) => x[0] - y[0]).map(([n, people]) => el('li', { textContent: `Bombo ${n}: ${people.join(', ')}` }));
-      const parts = [
-        el('h2', { textContent: 'Armar equipos al azar' }),
-        el('p', { className: 'note', textContent: 'Cada bombo (grupo) se revuelve y se reparte de uno en uno entre los equipos, para que queden parejos.' }),
-        el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Cantidad de equipos:' }), count),
-        el('div', { className: 'names' }, ...nameInputs),
-        bombosList.length ? el('ul', { className: 'bombos' }, ...bombosList) : el('p', { className: 'note', textContent: 'Nadie tiene bombo todavía: asigna un grupo a cada persona más abajo.' }),
-        sinBombo.length ? el('p', { className: 'note', textContent: `Sin bombo (no entran al sorteo): ${sinBombo.join(', ')}` }) : null,
-      ];
-      const sortear = () => { setup.plan = deal(data.players, setup.count); redraw(); };
-      if (!setup.plan) {
-        parts.push(button('Sortear', sortear, 'wide'));
-      } else {
-        parts.push(el('div', { className: 'plan' }, ...setup.plan.map((people, i) => el('div', { className: 'plan-team' },
-          el('strong', { textContent: setup.names[i] || `Equipo ${i + 1}` }),
-          el('ul', {}, ...people.map((person) => el('li', { textContent: person })))))));
-        parts.push(el('div', { className: 'row' },
-          button('Mezclar de nuevo', sortear, 'soft'),
-          button('Confirmar equipos', (e) => {
-            if (!confirm('Esto reemplaza los equipos de la partida y los puntos vuelven a 0. ¿Confirmar?')) return;
-            const assign = {};
-            setup.plan.forEach((people, i) => people.forEach((person) => { assign[person] = i; }));
-            change(async () => { await call('teams-set', { names: setup.names, assign }); setup = { count: 0, names: [], plan: null }; }, 'Equipos listos.')(e);
-          }),
-          button('Cancelar', () => { setup.plan = null; redraw(); }, 'soft')));
-      }
-      return card(...parts);
-    }
     const draw = (data) => {
       registered = data.registered;
       pending = data.pending ?? [];
@@ -1235,7 +1255,16 @@
           ...extras);
       });
       body.replaceChildren(
-        setupCard(data, change, call),
+        card(
+          el('h2', { textContent: 'Sorteo de equipos' }),
+          el('p', { className: 'note', textContent: 'El sorteo se hace en el Tablero: los equipos empiezan vacíos y una tómbola va sacando los nombres, bombo por bombo. Cada persona necesita su grupo (bombo) aquí abajo.' }),
+          button(data.teams.length >= 2 ? 'Rehacer el sorteo' : 'Ir al sorteo', (e) => {
+            if (data.teams.length < 2) return showHost();
+            if (confirm('Los equipos se vacían, los puntos vuelven a 0 y se sortea de nuevo. ¿Continuar?')) {
+              run(e.target, async () => { await call('sorteo-start', { names: data.teams.map((t) => t.name) }); showHost(); });
+            }
+          }, 'wide'),
+        ),
         card(
           el('h2', {}, 'Equipos de ', partidaPicker(showTeams)),
           el('ul', {}, ...data.teams.map((t) => {
