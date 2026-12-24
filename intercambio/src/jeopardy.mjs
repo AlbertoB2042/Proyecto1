@@ -777,6 +777,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
     '/api/admin/jeopardy/close': (store, body) =>
       admin(store, body, (state) => {
         const cur = state.current;
+        // Con la cuenta iniciada no se sale hasta que la pregunta termine, sea cual sea el resultado.
+        if (cur && cur.status !== 'done' && (cur.status !== 'reading' || cur.timerEnd)) throw new AppError(409, 'Termina la pregunta primero.');
         if (cur?.status === 'reading') delete state.used[cellKey(cur.c, cur.r)];
         // Una pregunta que sí se jugó pasa el turno al siguiente equipo.
         else if (cur && state.turno?.order) state.turno.i = (state.turno.i + 1) % state.turno.order.length;

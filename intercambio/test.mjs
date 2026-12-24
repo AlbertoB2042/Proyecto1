@@ -632,6 +632,7 @@ test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', asyn
   const started = await j('timer-start', {});
   assert.ok(started.current.timer.left > 8000 && started.current.timer.left <= 10000);
   assert.ok((await state()).current.timer.left > 0, 'los jugadores también ven el reloj');
+  assert.equal((await j('close', {})).status, 409, 'iniciada la cuenta no se puede salir');
   const opened = await j('open', {});
   assert.equal(opened.current.status, 'open');
   assert.equal(opened.current.timer, undefined, 'abrir el timbre corta la cuenta');
@@ -681,6 +682,9 @@ test('jeopardy: orden de turnos con dados, empates se repiten y el turno pasa al
   const other = first === rojos.id ? 'Beto' : 'Ana';
   assert.equal((await play('buzz', { name: own, pin: '1234' })).status, 409, 'el equipo del turno no puede ganar el timbre');
   assert.equal((await play('buzz', { name: other, pin: '1234' })).status, 200, 'el otro equipo sí');
+  assert.equal((await j('close', {})).status, 409, 'con alguien contestando no se sale: hay que terminar la pregunta');
+  await j('reveal', {});
+  await j('judge', { correct: false });
   await j('close', {});
   assert.equal((await state()).turno.now, second, 'jugar una pregunta pasa el turno');
   assert.equal((await j('turn-reset', {})).turno.order, null);

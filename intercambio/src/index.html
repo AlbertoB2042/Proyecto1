@@ -1181,7 +1181,8 @@
     if (data.sorteo || !data.teams.length) return renderSorteo(root, data, act);
     let modal = null;
     music.quiet(!!cur);
-    if (!cur?.timer) { tictac.reset(); music.hush(false); }
+    // Sin un reloj a la vista (no hay cuenta, se abrió el timbre o ya se mostró la respuesta) vuelve la música.
+    if (!(cur?.timer && cur.status !== 'done')) { tictac.reset(); music.hush(false); }
     if (cur) {
       const parts = [
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
@@ -1199,7 +1200,7 @@
       }
       if (cur.status === 'reading') {
         // Abrir el timbre y mostrar la respuesta solo aparecen después de iniciar la cuenta.
-        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft')] : []), button('Cancelar pregunta', act('close'), 'soft')));
+        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft')] : [])));
       } else if (cur.status === 'open') {
         const failed = cur.locked.map((id) => teamName(data, id)).join(', ');
         parts.push(el('p', { className: 'center note', textContent: failed ? `Timbre abierto. Ya fallaron: ${failed}.` : 'Timbre abierto. Esperando al primero…' }));
@@ -1207,7 +1208,7 @@
       } else if (cur.status === 'answering') {
         parts.push(el('p', { className: 'center big', textContent: `🔔 Contesta ${whoText(data, cur.buzz.name, cur.buzz.team)}` }));
         if (!cur.shown) {
-          parts.push(row(button('Mostrar respuesta', act('reveal')), button('Cancelar pregunta', act('close'), 'soft')));
+          parts.push(row(button('Mostrar respuesta', act('reveal'))));
         } else {
           // Sin Asistente: acertó / falló solo aparece cuando la respuesta ya se mostró.
           parts.push(row(
@@ -1224,9 +1225,9 @@
         parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
-      // Tocar fuera de la ventana la cierra (cancela la pregunta si aún se leía, o la cierra si ya terminó). Solo en esos dos
-      // momentos, para que un toque accidental no corte una pregunta con el timbre abierto o con alguien contestando.
-      if (!data.assistant && (cur.status === 'reading' || cur.status === 'done')) {
+      // Única forma de salir: tocar fuera de la ventana. Cancela la pregunta mientras solo se lee (antes de iniciar la cuenta)
+      // y la cierra cuando ya terminó. Una vez iniciada la cuenta no se sale hasta que acabe, con cualquier resultado.
+      if (!data.assistant && ((cur.status === 'reading' && !cur.timer) || cur.status === 'done')) {
         modal.onclick = (e) => { if (e.target === modal) act('close')({ target: modal }); };
       }
     } else {
@@ -1356,7 +1357,7 @@
         cur.status === 'done' ? null : cur.timer ? timerNode(cur) : cur.status === 'reading' ? row(button('⏱ Iniciar cuenta', act('timer-start'))) : null,
       ];
       if (cur.status === 'reading') {
-        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft')] : []), button('Cancelar pregunta', act('close'), 'soft')));
+        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft')] : [])));
       } else if (cur.status === 'open') {
         const failed = cur.locked.map((id) => teamName(data, id)).join(', ');
         parts.push(el('p', { className: 'center note', textContent: failed ? `Timbre abierto. Ya fallaron: ${failed}.` : 'Timbre abierto. Esperando al primero…' }));
