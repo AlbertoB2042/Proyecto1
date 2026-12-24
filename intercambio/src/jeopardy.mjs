@@ -490,7 +490,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           if (!bombos.has(member.group)) bombos.set(member.group, []);
           bombos.get(member.group).push(member.name);
         }
-        if (!bombos.size) throw new AppError(409, 'Nadie tiene bombo (grupo) todavía: asígnalo en «Equipos y jugadores».');
+        if (!bombos.size) throw new AppError(409, 'Faltan los grupos de las personas: asígnalos en «Equipos y jugadores».');
         const plan = [];
         let turn = randomInt(names.length);
         for (const [bombo, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
