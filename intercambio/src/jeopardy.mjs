@@ -483,7 +483,13 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         state.current = { c, r, status: 'reading', buzz: null, locked: [] };
       }),
 
-    '/api/admin/jeopardy/open': (store, body) => admin(store, body, (state) => (playing(state, 'reading').status = 'open')),
+    // También se puede abrir el timbre tras mostrar la respuesta, si nadie había contestado (la pregunta sigue sin resultado).
+    '/api/admin/jeopardy/open': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = state.current;
+        if (cur?.status === 'done' && !cur.result) { cur.status = 'open'; cur.shown = true; cur.locked = cur.locked ?? []; return; }
+        playing(state, 'reading').status = 'open';
+      }),
 
     // El Asistente (pantalla privada del organizador) avisa que sigue abierto.
     '/api/admin/jeopardy/assistant-ping': (store, body) =>

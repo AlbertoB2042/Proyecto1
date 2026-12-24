@@ -917,7 +917,7 @@
         if (!cur.result && data.teams.length) {
           if (!data.assistant) parts.push(...awardBlock(data, cur, act));
         }
-        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
+        parts.push(row(...(cur.result ? [] : [button('Abrir timbre', act('open'))]), button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
     } else {
@@ -978,7 +978,7 @@
       } else {
         if (cur.result || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
         else parts.push(...awardBlock(data, cur, act));
-        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
+        parts.push(row(...(cur.result ? [] : [button('Abrir timbre', act('open'))]), button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       nodes.push(card(...parts));
     }
