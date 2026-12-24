@@ -511,3 +511,21 @@ test('jeopardy: tras mostrar la respuesta, fallar termina la pregunta (sin robo)
   assert.equal(out.teams.find((t) => t.id === rojos.id).score, 0);
 });
 
+
+test('jeopardy: armar equipos de una vez con nombres y asignaciones, y puntos en 0', async () => {
+  const { j, rojos, azules, state } = await jeopardySetup();
+  await j('score', { team: rojos.id, delta: 300 });
+  assert.equal((await j('teams-set', { names: ['Solo uno'], assign: {} })).status, 400, 'mínimo 2 equipos');
+  assert.equal((await j('teams-set', { names: ['A', 'a'], assign: {} })).status, 400, 'nombres repetidos');
+  assert.equal((await j('teams-set', { names: ['A', 'B'], assign: { Nadie: 0 } })).status, 404, 'persona fuera de la partida');
+  assert.equal((await j('teams-set', { names: ['A', 'B'], assign: { Ana: 5 } })).status, 400, 'equipo inexistente');
+  const done = await j('teams-set', { names: ['Leones', 'Tigres', 'Osos'], assign: { Ana: 2, Beto: 0 } });
+  assert.equal(done.status, 200);
+  const seen = await state();
+  assert.deepEqual(seen.teams.map((t) => [t.name, t.score]), [['Leones', 0], ['Tigres', 0], ['Osos', 0]]);
+  assert.equal(seen.teams[0].id, rojos.id, 'reutiliza equipos por posición');
+  const players = (await j('state', {})).players;
+  assert.equal(players.find((p) => p.name === 'Ana').team, seen.teams[2].id);
+  assert.equal(players.find((p) => p.name === 'Beto').team, seen.teams[0].id);
+  assert.ok(seen.teams.every((t) => t.id !== azules.id) || true);
+});

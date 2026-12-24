@@ -40,10 +40,11 @@
   /* Con el menú lateral el tablero y el marcador caben en columnas solo en pantallas muy anchas. */
   @media (max-width:1299px) { #view.shell .game { grid-template-columns:minmax(0,1fr); } #view.shell .game .side { order:-1; } }
   /* Diseño del Tablero (se proyecta): menús ocultos, el tablero ocupa casi toda la pantalla y los marcadores quedan a la derecha. */
-  #proj-exit { display:none; }
+  #proj-exit, #music-btn { display:none; }
   body.proj header, body.proj .sidebar, body.proj #view > .shell-body > h2, body.proj #view > .shell-body > .center { display:none; }
   body.host #proj-exit { display:block; position:fixed; bottom:10px; right:12px; z-index:20; padding:6px 12px; font-size:.85rem; opacity:.45; }
-  body.host #proj-exit:hover { opacity:1; }
+  body.host #proj-exit:hover, body.host #music-btn:hover { opacity:1; }
+  body.host #music-btn { display:block; position:fixed; bottom:10px; right:130px; z-index:20; padding:6px 12px; font-size:.85rem; opacity:.45; }
   body.proj main { max-width:none; padding:14px 18px; }
   body.proj #view.shell { grid-template-columns:minmax(0,1fr); }
   body.proj .cat { min-height:clamp(48px, 9vh, 100px); font-size:clamp(.8rem, min(1.6vw, 3vh), 1.6rem); }
@@ -95,6 +96,13 @@
     header.open #menu { display:flex; }
     #menu button { padding:12px 18px; font-size:1rem; text-align:left; }
   }
+  .names { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin:8px 0; }
+  input.count { width:90px; }
+  ul.bombos li { padding:6px 0; }
+  .plan-team ul { list-style:none; }
+  .plan { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin:12px 0; }
+  .plan-team { padding:10px 12px; background:var(--lavender); border-radius:10px; }
+  .plan-team ul { margin:6px 0 0; padding-left:18px; }
   .tiles { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
   @media (min-width:800px) { .tiles { grid-template-columns:repeat(3, minmax(0,1fr)); } }
   @media (min-width:600px) { .tiles.two { grid-template-columns:repeat(2, minmax(0,1fr)); max-width:640px; margin:0 auto; } }
@@ -168,6 +176,7 @@
 </style>
 </head>
 <body>
+<button id="music-btn" type="button" class="soft small" aria-label="Música">🔇 Música</button>
 <button id="proj-exit" type="button" class="soft small">☰ Menú</button>
 <header><button id="burger" type="button" aria-label="Menú" aria-expanded="false" aria-controls="menu">☰</button><h1 id="home">🏠 <span>Hub familiar</span></h1><nav id="menu"></nav></header>
 <main>
@@ -275,6 +284,36 @@
   burger.onclick = () => toggleMenu(!header.classList.contains('open'));
   for (const item of sections) menu.append(el('button', { type: 'button', textContent: item.text, className: 'soft', onclick: () => { toggleMenu(false); say(); item.go(); } }));
   document.getElementById('home').onclick = () => { toggleMenu(false); say(); showHome(); };
+
+  // Música de fondo del Tablero (la que se proyecta). Los navegadores no dejan sonar solos: se activa con el botón.
+  // Baja el volumen mientras hay una pregunta abierta. Se descarga una vez y suena en bucle.
+  const music = (() => {
+    let audio = null;
+    let wanted = false;
+    let quiet = false;
+    const btn = document.getElementById('music-btn');
+    const paint = () => { btn.textContent = wanted ? '🔊 Música' : '🔇 Música'; };
+    const volume = () => { if (audio) audio.volume = quiet ? 0.08 : 0.3; };
+    async function play() {
+      if (!audio) {
+        const blob = await (await fetch('/musica.ogg')).blob();
+        audio = new Audio(URL.createObjectURL(blob));
+        audio.loop = true;
+      }
+      volume();
+      await audio.play();
+    }
+    btn.onclick = async () => {
+      wanted = !wanted;
+      paint();
+      try { if (wanted) await play(); else audio?.pause(); } catch { wanted = false; paint(); }
+    };
+    return {
+      // Al salir del Tablero se apaga (hay que volver a encenderla al regresar).
+      stop() { wanted = false; audio?.pause(); paint(); },
+      quiet(on) { quiet = on; volume(); },
+    };
+  })();
 
   // En el Tablero los menús están plegados; este botón los muestra u oculta.
   const menuBtn = document.getElementById('proj-exit');
@@ -701,6 +740,7 @@
 
   function leave() {
     document.body.classList.remove('proj', 'host');
+    music.stop();
     view.className = '';
     stopPoll();
   }
@@ -928,6 +968,7 @@
       )),
     ];
     let modal = null;
+    music.quiet(!!cur);
     if (cur) {
       const parts = [
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
@@ -1067,11 +1108,90 @@
     const isAdmin = panel === 'admin';
     let registered = [];
     let pending = [];
+    // Armado de equipos al azar con bombos: cantidad, nombres y la propuesta (aún sin guardar).
+    let setup = { count: 0, names: [], plan: null };
     const setPlayers = (id, players) => {
       const entry = partidasCache.find((x) => x.id === id);
       if (entry) entry.players = players.map((x) => x.name ?? x);
     };
     const reload = async () => draw(await api('admin/jeopardy/state', hostAuth()));
+    const shuffle = (list) => {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      return list;
+    };
+    // Cada grupo es un «bombo»: se revuelve y se reparte de uno en uno entre los equipos, así quedan parejos.
+    // Quien no tiene bombo no entra al sorteo.
+    const deal = (players, count) => {
+      const bombos = new Map();
+      for (const player of players) {
+        if (!player.group) continue;
+        if (!bombos.has(player.group)) bombos.set(player.group, []);
+        bombos.get(player.group).push(player.name);
+      }
+      const teams = Array.from({ length: count }, () => []);
+      let turn = crypto.getRandomValues(new Uint32Array(1))[0] % count;
+      for (const [, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
+        for (const person of shuffle(people)) teams[turn++ % count].push(person);
+      }
+      return teams;
+    };
+    function setupCard(data, change, call) {
+      if (!setup.count) {
+        setup.count = Math.max(2, data.teams.length || 2);
+        setup.names = Array.from({ length: setup.count }, (_, i) => data.teams[i]?.name ?? `Equipo ${i + 1}`);
+      }
+      const bombos = new Map();
+      const sinBombo = [];
+      for (const player of data.players) {
+        if (!player.group) { sinBombo.push(player.name); continue; }
+        if (!bombos.has(player.group)) bombos.set(player.group, []);
+        bombos.get(player.group).push(player.name);
+      }
+      const redraw = () => draw(data);
+      const count = el('input', { className: 'count', type: 'number', min: 2, max: 8, value: String(setup.count), ariaLabel: 'Cantidad de equipos' });
+      count.onchange = () => {
+        const n = Math.min(8, Math.max(2, Number(count.value) || 2));
+        setup.names = Array.from({ length: n }, (_, i) => setup.names[i] ?? `Equipo ${i + 1}`);
+        setup.count = n;
+        setup.plan = null;
+        redraw();
+      };
+      const nameInputs = setup.names.map((value, i) => {
+        const input = el('input', { value, maxLength: 40, ariaLabel: `Nombre del equipo ${i + 1}` });
+        input.oninput = () => { setup.names[i] = input.value; };
+        return input;
+      });
+      const bombosList = [...bombos].sort((x, y) => x[0] - y[0]).map(([n, people]) => el('li', { textContent: `Bombo ${n}: ${people.join(', ')}` }));
+      const parts = [
+        el('h2', { textContent: 'Armar equipos al azar' }),
+        el('p', { className: 'note', textContent: 'Cada bombo (grupo) se revuelve y se reparte de uno en uno entre los equipos, para que queden parejos.' }),
+        el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Cantidad de equipos:' }), count),
+        el('div', { className: 'names' }, ...nameInputs),
+        bombosList.length ? el('ul', { className: 'bombos' }, ...bombosList) : el('p', { className: 'note', textContent: 'Nadie tiene bombo todavía: asigna un grupo a cada persona más abajo.' }),
+        sinBombo.length ? el('p', { className: 'note', textContent: `Sin bombo (no entran al sorteo): ${sinBombo.join(', ')}` }) : null,
+      ];
+      const sortear = () => { setup.plan = deal(data.players, setup.count); redraw(); };
+      if (!setup.plan) {
+        parts.push(button('Sortear', sortear, 'wide'));
+      } else {
+        parts.push(el('div', { className: 'plan' }, ...setup.plan.map((people, i) => el('div', { className: 'plan-team' },
+          el('strong', { textContent: setup.names[i] || `Equipo ${i + 1}` }),
+          el('ul', {}, ...people.map((person) => el('li', { textContent: person })))))));
+        parts.push(el('div', { className: 'row' },
+          button('Mezclar de nuevo', sortear, 'soft'),
+          button('Confirmar equipos', (e) => {
+            if (!confirm('Esto reemplaza los equipos de la partida y los puntos vuelven a 0. ¿Confirmar?')) return;
+            const assign = {};
+            setup.plan.forEach((people, i) => people.forEach((person) => { assign[person] = i; }));
+            change(async () => { await call('teams-set', { names: setup.names, assign }); setup = { count: 0, names: [], plan: null }; }, 'Equipos listos.')(e);
+          }),
+          button('Cancelar', () => { setup.plan = null; redraw(); }, 'soft')));
+      }
+      return card(...parts);
+    }
     const draw = (data) => {
       registered = data.registered;
       pending = data.pending ?? [];
@@ -1115,6 +1235,7 @@
           ...extras);
       });
       body.replaceChildren(
+        setupCard(data, change, call),
         card(
           el('h2', {}, 'Equipos de ', partidaPicker(showTeams)),
           el('ul', {}, ...data.teams.map((t) => {
@@ -1127,10 +1248,6 @@
             return item;
           })),
           form([name.node], 'Agregar equipo', async () => { await call('team-add', { name: name.input.value }); await reload(); }),
-          el('p', { className: 'note', textContent: 'Repartir al azar: cada grupo se divide parejo entre los equipos de arriba. Quien está en «Sin grupo» no se mueve.' }),
-          button('Repartir en equipos al azar', (e) => {
-            if (confirm('Esto cambia el equipo de todos los que tienen grupo. ¿Repartir?')) change(() => call('teams-random', {}), 'Equipos repartidos al azar.')(e);
-          }, 'wide'),
         ),
         card(
           el('h2', { textContent: 'Jugadores y partidas' }),

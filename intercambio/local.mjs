@@ -71,5 +71,5 @@ createServer(async (req, res) => {
     if (body.length > 800_000) return req.destroy();
   }
   const out = await handle({ method: req.method, path: new URL(req.url, 'http://x').pathname, body });
-  res.writeHead(out.statusCode, out.headers).end(out.body);
+  res.writeHead(out.statusCode, out.headers).end(out.isBase64Encoded ? Buffer.from(out.body, 'base64') : out.body);
 }).listen(port, '127.0.0.1', () => console.log(`http://localhost:${port}  ${SIN_CLAVES ? '(sin claves: escribe cualquier cosa; la familia ya viene registrada)' : `(clave de organizador: ${adminKey})`}`));

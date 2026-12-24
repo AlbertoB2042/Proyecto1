@@ -469,6 +469,28 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         }
       }),
 
+    // Arma los equipos de una vez: nombres (2 a 8) y a qué equipo va cada persona (posición en la lista de nombres).
+    // Los equipos existentes se reutilizan por posición; todos quedan en 0 puntos. Quien no viene en `assign` queda sin equipo.
+    '/api/admin/jeopardy/teams-set': (store, body) => {
+      if (!Array.isArray(body.names) || body.names.length < 2 || body.names.length > LIMITS.teams) throw new AppError(400, `Pon entre 2 y ${LIMITS.teams} equipos.`);
+      const names = body.names.map(cleanName);
+      if (new Set(names.map(nameKey)).size !== names.length) throw new AppError(400, 'Los equipos no pueden repetir nombre.');
+      const assign = body.assign && typeof body.assign === 'object' ? body.assign : {};
+      return admin(store, body, (state) => {
+        if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
+        const teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
+        for (const [person, index] of Object.entries(assign)) {
+          if (!state.members[nameKey(person)]) throw new AppError(404, `${person} no está en esta partida.`);
+          if (!Number.isInteger(index) || index < 0 || index >= teams.length) throw new AppError(400, 'Equipo inválido.');
+        }
+        state.teams = teams;
+        for (const [key, member] of Object.entries(state.members)) {
+          const hit = Object.entries(assign).find(([person]) => nameKey(person) === key);
+          member.team = hit ? teams[hit[1]].id : null;
+        }
+      });
+    },
+
     '/api/admin/jeopardy/pick': (store, body) =>
       admin(store, body, (state) => {
         const { c, r } = body;
