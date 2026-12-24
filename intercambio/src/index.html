@@ -1100,10 +1100,14 @@
   }
 
   let awardTeam = ''; // el equipo elegido para dar puntos sobrevive a la actualización automática de la pantalla
+  let awardKey = ''; // de qué pregunta es ese equipo elegido (cada pregunta empieza con el equipo en turno)
   // Elegir el equipo que contestó y marcar si acertó o falló (los puntos se aplican solos).
   function awardBlock(data, cur, act) {
     const team = el('select', { ariaLabel: 'Equipo que contestó' }, ...data.teams.map((t) => el('option', { value: t.id, textContent: t.name })));
-    if (data.teams.some((t) => t.id === awardTeam)) team.value = awardTeam;
+    const question = `${cur.c}-${cur.r}`;
+    if (awardKey !== question) { awardKey = question; awardTeam = ''; }
+    // Por defecto contesta el equipo al que le toca el turno; se puede cambiar.
+    team.value = data.teams.some((t) => t.id === awardTeam) ? awardTeam : (data.turno?.now ?? data.teams[0]?.id ?? '');
     team.onchange = () => { awardTeam = team.value; };
     return [
       el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Equipo que contestó:' }), team),
@@ -1147,7 +1151,8 @@
         else if (!data.assistant) parts.push(row(button('⏱ Iniciar cuenta', act('timer-start'))));
       }
       if (cur.status === 'reading') {
-        parts.push(row(button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft'), button('Cancelar pregunta', act('close'), 'soft')));
+        // Abrir el timbre y mostrar la respuesta solo aparecen después de iniciar la cuenta.
+        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft')] : []), button('Cancelar pregunta', act('close'), 'soft')));
       } else if (cur.status === 'open') {
         const failed = cur.locked.map((id) => teamName(data, id)).join(', ');
         parts.push(el('p', { className: 'center note', textContent: failed ? `Timbre abierto. Ya fallaron: ${failed}.` : 'Timbre abierto. Esperando al primero…' }));
@@ -1303,7 +1308,7 @@
         cur.status === 'done' ? null : cur.timer ? timerNode(cur) : row(button('⏱ Iniciar cuenta', act('timer-start'))),
       ];
       if (cur.status === 'reading') {
-        parts.push(row(button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft'), button('Cancelar pregunta', act('close'), 'soft')));
+        parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft')] : []), button('Cancelar pregunta', act('close'), 'soft')));
       } else if (cur.status === 'open') {
         const failed = cur.locked.map((id) => teamName(data, id)).join(', ');
         parts.push(el('p', { className: 'center note', textContent: failed ? `Timbre abierto. Ya fallaron: ${failed}.` : 'Timbre abierto. Esperando al primero…' }));
