@@ -1,0 +1,513 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp, draw, emptyState } from './src/app.mjs';
+
+function setup() {
+  const records = {}; // id → { json, version }
+  const store = {
+    load: async (id = 'intercambio') => {
+      const r = records[id];
+      return r ? { state: JSON.parse(r.json), version: r.version } : { state: null, version: 0 };
+    },
+    save: async (state, version, id = 'intercambio') => {
+      if ((records[id]?.version ?? 0) !== version) return false;
+      records[id] = { json: JSON.stringify(state), version: version + 1 };
+      return true;
+    },
+  };
+  const handle = createApp({ store, adminKey: 'clave-secreta' });
+  const call = async (path, data) => {
+    if (path === 'register') data = { wishes: { cafe: '' }, ...data };
+    const out = await handle({ method: 'POST', path: `/api/${path}`, body: JSON.stringify(data) });
+    return { status: out.statusCode, ...JSON.parse(out.body) };
+  };
+  const admin = (path, data) => call(`admin/${path}`, { key: 'clave-secreta', ...data });
+  return { call, admin, handle, raw: () => records.intercambio?.json ?? JSON.stringify(emptyState()) };
+}
+
+const names = ['Ana', 'Beto', 'Carla', 'José Luis'];
+
+test('flujo completo: registro, sorteo y cada quien ve a quién le toca', async () => {
+  const { call, admin, raw } = setup();
+  for (const name of names) assert.equal((await call('register', { name, pin: '1234' })).status, 200);
+  assert.equal((await call('login', { name: 'ana', pin: '1234' })).target, null);
+  await call('wishes', { name: 'Beto', pin: '1234', wishes: { cafe: 'molido' } });
+  assert.equal((await admin('draw')).drawn, true);
+
+  const received = [];
+  for (const name of names) {
+    const me = await call('login', { name, pin: '1234' });
+    assert.notEqual(me.target.name, name);
+    if (me.target.name === 'Beto') assert.deepEqual(me.target.wishes, { cafe: 'molido' });
+    received.push(me.target.name);
+  }
+  assert.deepEqual(received.sort(), [...names].sort());
+  assert.ok(!raw().includes('1234'), 'el PIN no se guarda tal cual');
+});
+
+test('nombres repetidos, con o sin acentos, y registro cerrado tras el sorteo', async () => {
+  const { call, admin } = setup();
+  await call('register', { name: 'José Luis', pin: '1111' });
+  assert.equal((await call('register', { name: '  jose   luis ', pin: '2222' })).status, 409);
+  await call('register', { name: 'Ana', pin: '1111' });
+  assert.equal((await admin('draw')).status, 409, 'con 2 personas no se sortea');
+  await call('register', { name: 'Beto', pin: '1111' });
+  await admin('draw');
+  const before = (await call('login', { name: 'Ana', pin: '1111' })).target.name;
+  assert.equal((await admin('draw')).status, 409);
+  // Después del sorteo se puede entrar al Hub, pero no al intercambio: el sorteo no se mueve.
+  const late = await call('register', { name: 'Tarde', pin: '1111' });
+  assert.equal(late.status, 200);
+  assert.equal(late.late, true);
+  assert.equal(late.target, null);
+  assert.equal((await call('login', { name: 'Ana', pin: '1111' })).target.name, before, 'el sorteo no cambió');
+  assert.equal((await call('login', { name: 'Tarde', pin: '1111' })).late, true);
+  assert.equal((await admin('remove', { name: 'Ana' })).status, 409);
+});
+
+test('5 contraseñas malas bloquean la cuenta, aunque luego se ponga la buena', async () => {
+  const { call, admin } = setup();
+  await call('register', { name: 'Ana', pin: '1234' });
+  for (let i = 0; i < 5; i++) assert.equal((await call('login', { name: 'Ana', pin: '0000' })).status, 401);
+  assert.equal((await call('login', { name: 'Ana', pin: '1234' })).status, 429);
+  await admin('reset-pin', { name: 'Ana', pin: '9999' });
+  assert.equal((await call('login', { name: 'Ana', pin: '9999' })).status, 200);
+});
+
+test('probar muchas contraseñas a la vez no salta el bloqueo', async () => {
+  const { call } = setup();
+  await call('register', { name: 'Ana', pin: '9999' });
+  const tries = Array.from({ length: 20 }, (_, i) => call('login', { name: 'Ana', pin: String(i).padStart(4, '0') }));
+  const results = await Promise.all(tries);
+  assert.ok(results.filter((r) => r.status === 401).length <= 5, 'solo 5 intentos llegan a comprobarse');
+  assert.equal((await call('login', { name: 'Ana', pin: '9999' })).status, 429);
+});
+
+test('solo el organizador administra, y nunca recibe los resultados', async () => {
+  const { call, admin } = setup();
+  for (const name of names) await call('register', { name, pin: '1234' });
+  assert.equal((await call('admin/draw', { key: 'mala' })).status, 401);
+  const result = await admin('draw');
+  assert.deepEqual(Object.keys(result).sort(), ['drawn', 'late', 'pending', 'registered', 'status', 'wishes']);
+  assert.ok(!JSON.stringify(result).includes('target'));
+  assert.equal((await admin('undo')).drawn, false);
+});
+
+test('el sorteo arma una sola cadena: sin ciclos cortos ni parejas que se regalen entre sí', () => {
+  for (const size of [3, 4, 5, 13, 40]) {
+    const keys = Array.from({ length: size }, (_, i) => `p${i}`);
+    for (let i = 0; i < 500; i++) {
+      const result = draw(keys);
+      assert.ok(keys.every((k) => result[k] !== k), 'nadie se toca a sí mismo');
+      assert.equal(new Set(Object.values(result)).size, size, 'cada quien recibe de uno solo');
+      let steps = 0;
+      for (let at = keys[0]; ; ) {
+        at = result[at];
+        steps++;
+        if (at === keys[0]) break;
+        assert.ok(steps <= size, 'se cicla sin volver al inicio');
+      }
+      assert.equal(steps, size, 'un solo ciclo que pasa por todos');
+    }
+  }
+  // Sigue siendo azar: no sale siempre la misma cadena.
+  const seen = new Set(Array.from({ length: 200 }, () => JSON.stringify(draw(['a', 'b', 'c', 'd', 'e']))));
+  assert.ok(seen.size > 10);
+});
+
+test('el sorteo nunca asigna a alguien su propio nombre', () => {
+  for (let i = 0; i < 2000; i++) {
+    const keys = ['a', 'b', 'c', 'd', 'e'];
+    const result = draw(keys);
+    assert.ok(keys.every((k) => result[k] !== k));
+    assert.equal(new Set(Object.values(result)).size, keys.length);
+  }
+});
+
+test('lista de deseos: solo las opciones, y la talla es obligatoria en pantuflas', async () => {
+  const { call } = setup();
+  await call('register', { name: 'Ana', pin: '1234' });
+  const save = (wishes) => call('wishes', { name: 'Ana', pin: '1234', wishes });
+  assert.equal((await save({ pantuflas: '  ' })).status, 400);
+  assert.equal((await save({ coche: 'rojo' })).status, 400);
+  assert.equal((await save('un libro')).status, 400);
+  assert.deepEqual((await save({ pantuflas: '25', frazada: '', cafe: '' })).wishes, { pantuflas: '25', frazada: '', cafe: '' });
+  assert.equal((await save({})).status, 400);
+  assert.equal((await call('register', { name: 'Beto', pin: '1234', wishes: {} })).status, 400);
+});
+
+test('no se sortea si alguien de antes no ha elegido regalo', async () => {
+  const state = emptyState();
+  for (const name of names) state.people[name] = { name, wishes: {}, target: null };
+  const handle = createApp({ store: { load: async () => ({ state: structuredClone(state), version: 0 }), save: async () => true }, adminKey: 'clave-secreta' });
+  const out = await handle({ method: 'POST', path: '/api/admin/draw', body: JSON.stringify({ key: 'clave-secreta' }) });
+  assert.equal(out.statusCode, 409);
+  assert.match(JSON.parse(out.body).error, /Falta que elijan/);
+});
+
+test('el organizador ve quién falta por registrarse', async () => {
+  const { call, admin } = setup();
+  assert.deepEqual((await admin('expect', { names: 'Tío Memo, Mariana, mariana' })).pending, ['Tío Memo', 'mariana']);
+  await call('register', { name: 'tio memo', pin: '1234' });
+  assert.deepEqual((await admin('list')).pending, ['mariana']);
+  assert.deepEqual((await admin('unexpect', { name: 'Mariana' })).pending, []);
+  assert.equal((await call('admin/expect', { key: 'mala', names: 'x' })).status, 401);
+});
+
+test('reconoce a quien faltaba aunque se registre con otro nombre parecido', async () => {
+  const { call, admin } = setup();
+  await admin('expect', { names: 'Tío Memo, Mariana, Dianita, Abuelita' });
+  const after = async (name) => {
+    await call('register', { name, pin: '1234' });
+    return (await admin('list')).pending;
+  };
+  assert.equal((await after('Ana')).length, 4, 'Ana no es Mariana ni Diana');
+  assert.equal((await after('Abuelito')).length, 4, 'abuelito no es abuelita');
+  assert.deepEqual(await after('Guillermo Báez'), ['Mariana', 'Dianita', 'Abuelita']);
+  assert.deepEqual(await after('mariana lópez'), ['Dianita', 'Abuelita']);
+  assert.deepEqual(await after('DIANA'), ['Abuelita']);
+  assert.deepEqual(await after('La abuela'), []);
+});
+
+test('entradas inválidas y rutas raras', async () => {
+  const { call, handle } = setup();
+  assert.equal((await call('register', { name: '', pin: '1234' })).status, 400);
+  assert.equal((await call('register', { name: 'Ana', pin: '12' })).status, 400);
+  assert.equal((await call('register', { name: '__proto__', pin: '1234' })).status, 200);
+  assert.equal((await call('login', { name: 'constructor', pin: '1234' })).status, 401);
+  assert.equal((await handle({ method: 'POST', path: '/api/login', body: '{mal' })).statusCode, 400);
+  assert.equal((await handle({ method: 'POST', path: 'constructor', body: '' })).statusCode, 404);
+  assert.equal((await handle({ method: 'GET', path: '/', body: '' })).statusCode, 200);
+});
+
+// ---------- Jeopardy ----------
+
+// Dos personas ya asignadas a la partida 1 con equipo (Ana en Rojos, Beto en Azules) y Carla registrada sin partida.
+async function jeopardySetup() {
+  const ctx = setup();
+  for (const name of ['Ana', 'Beto', 'Carla']) await ctx.call('register', { name, pin: '1234' });
+  const j = (path, data) => ctx.admin(`jeopardy/${path}`, { p: '1', ...data });
+  const play = (path, data) => ctx.call(`jeopardy/${path}`, { p: '1', ...data });
+  await j('team-add', { name: 'Rojos' });
+  await j('team-add', { name: 'Azules' });
+  const [rojos, azules] = (await play('state', {})).teams;
+  await j('assign', { name: 'Ana', team: rojos.id });
+  await j('assign', { name: 'Beto', team: azules.id });
+  const join = (name, team) => play('join', { name, pin: '1234', team });
+  const buzz = (name) => play('buzz', { name, pin: '1234' });
+  return { ...ctx, j, play, rojos, azules, join, buzz, state: () => play('state', {}) };
+}
+
+test('jeopardy: una pregunta correcta suma al equipo y las respuestas no se filtran antes', async () => {
+  const { j, buzz, rojos, state } = await jeopardySetup();
+  const picked = await j('pick', { c: 1, r: 2 });
+  assert.equal(picked.current.status, 'reading');
+  assert.equal(picked.current.value, 300);
+  assert.ok(picked.current.a, 'el organizador sí ve la respuesta');
+  const seen = await state();
+  assert.equal(seen.current.a, undefined, 'los jugadores no');
+  assert.ok(!JSON.stringify(seen).includes('¿Qué es'), 'ninguna respuesta sale antes de tiempo');
+
+  assert.equal((await buzz('Ana')).status, 409, 'el timbre aún está cerrado');
+  await j('open');
+  assert.equal((await buzz('Ana')).current.buzz.name, 'Ana');
+  assert.equal((await buzz('Beto')).status, 409, 'el segundo llega tarde');
+  assert.equal((await j('judge', { correct: true })).status, 409, 'no se califica antes de mostrar la respuesta');
+  const shown = await j('reveal');
+  assert.equal(shown.current.status, 'answering', 'sigue esperando que digas si acertó');
+  assert.ok((await state()).current.a, 'la respuesta ya se ve en pantalla');
+  const done = await j('judge', { correct: true });
+  assert.equal(done.current.status, 'done');
+  assert.equal(done.teams.find((t) => t.id === rojos.id).score, 300);
+  assert.ok((await state()).current.a, 'al terminar todos ven la respuesta');
+  await j('close');
+  assert.equal((await state()).current, null);
+  assert.equal((await j('pick', { c: 1, r: 2 })).status, 409, 'no se repite la pregunta');
+});
+
+test('jeopardy: fallar resta si hay penalización y termina la pregunta', async () => {
+  const { j, buzz, rojos, state } = await jeopardySetup();
+  const board = (await j('state')).board;
+  await j('save-board', { board: { ...board, penalty: true } });
+  await j('pick', { c: 0, r: 0 });
+  await j('open');
+  await buzz('Ana');
+  await j('reveal');
+  const wrong = await j('judge', { correct: false });
+  assert.equal(wrong.current.status, 'done');
+  assert.equal(wrong.current.result.correct, false);
+  assert.equal(wrong.teams.find((t) => t.id === rojos.id).score, -100);
+  assert.equal((await buzz('Beto')).status, 409, 'la pregunta ya terminó');
+  assert.equal((await state()).current.a, board.categories[0].clues[0].a);
+});
+
+test('jeopardy: equipos, ajustes de puntos y reinicio', async () => {
+  const { j, play, rojos, join, state } = await jeopardySetup();
+  assert.equal((await join('Carla', rojos.id)).status, 403, 'quien no está asignado a la partida no puede entrar');
+  await j('assign', { name: 'carla' });
+  assert.equal((await join('Carla', 'nope')).status, 404);
+  assert.equal((await play('join', { name: 'Carla', pin: '0000', team: rojos.id })).status, 401);
+  assert.equal((await j('assign', { name: 'Desconocido', team: rojos.id })).status, 404);
+  assert.equal((await j('assign', { name: 'carla', team: rojos.id })).players.length, 3);
+  assert.equal((await j('score', { team: rojos.id, delta: 50 })).teams[0].score, 50);
+  assert.equal((await j('score', { team: rojos.id, delta: 1.5 })).status, 400);
+  await j('pick', { c: 0, r: 0 });
+  assert.equal((await join('Ana', rojos.id)).status, 409, 'no se cambia de equipo a media pregunta');
+  assert.equal((await j('pick', { c: 0, r: 1 })).status, 409);
+  await j('close'); // sin leerla, la casilla vuelve al tablero
+  assert.deepEqual((await state()).used, {});
+  await j('pick', { c: 0, r: 0 });
+  await j('reveal');
+  await j('close');
+  assert.deepEqual(Object.keys((await state()).used), ['0-0']);
+  const reset = await j('reset');
+  assert.deepEqual(reset.used, {});
+  assert.equal(reset.teams[0].score, 0);
+  const removed = await j('team-remove', { id: rojos.id });
+  assert.equal(removed.teams.length, 1);
+  assert.ok(removed.players.every((p) => p.team !== rojos.id), 'quitar un equipo deja a sus jugadores sin equipo, pero en la partida');
+  assert.equal(removed.players.length, 3);
+  assert.equal((await j('assign', { name: 'Carla', in: false })).players.length, 2, 'se puede sacar a alguien de la partida');
+});
+
+test('jeopardy: el editor valida el tablero y solo el organizador lo cambia', async () => {
+  const { j, call, state } = await jeopardySetup();
+  const mk = (rows, extra = {}) => ({ step: 200, penalty: false, categories: [{ name: 'A', clues: Array.from({ length: rows }, () => ({ q: 'p', a: 'r' })) }], ...extra });
+  assert.equal((await j('save-board', { board: mk(3) })).rows, 3);
+  assert.equal((await state()).categories[0], 'A');
+  assert.equal((await j('save-board', { board: mk(0) })).status, 400);
+  assert.equal((await j('save-board', { board: mk(9) })).status, 400);
+  assert.equal((await j('save-board', { board: mk(2, { step: 0 }) })).status, 400);
+  assert.equal((await j('save-board', { board: { ...mk(2), categories: [{ name: 'A', clues: [{ q: '', a: 'x' }, { q: 'y', a: 'z' }] }] } })).status, 400);
+  const uneven = mk(2);
+  uneven.categories.push({ name: 'B', clues: [{ q: 'p', a: 'r' }] });
+  assert.equal((await j('save-board', { board: uneven })).status, 400);
+  assert.equal((await call('admin/jeopardy/save-board', { key: 'mala', p: '1', board: mk(2) })).status, 401);
+  assert.equal((await call('admin/jeopardy/pick', { p: '1', c: 0, r: 0 })).status, 401);
+});
+
+test('jeopardy: también se asigna a quien falta por registrarse y lo conserva al registrarse', async () => {
+  const { j, admin, call, rojos } = await jeopardySetup();
+  await admin('expect', { names: 'Dianita, Tío Memo' });
+  assert.deepEqual((await j('state')).pending, ['Dianita', 'Tío Memo']);
+  assert.equal((await j('assign', { name: 'dianita', team: rojos.id })).players.length, 3);
+  assert.equal((await j('assign', { name: 'Fulano', team: rojos.id })).status, 404);
+  assert.equal((await call('register', { name: 'Diana Pérez', pin: '1234' })).name, 'Diana Pérez');
+  const after = await j('state');
+  assert.deepEqual(after.pending, ['Tío Memo']);
+  assert.equal(after.players.find((p) => p.name === 'Diana Pérez')?.team, rojos.id, 'conserva su equipo con el nombre registrado');
+  assert.ok(!after.players.some((p) => p.name === 'Dianita'));
+});
+
+test('jeopardy: varias partidas, cada una con su organizador, equipos y jugadores', async () => {
+  const { j, admin, call, play } = await jeopardySetup();
+  const adm = (path, data) => admin(`jeopardy/${path}`, data);
+  const list = await call('jeopardy/list', {});
+  assert.deepEqual(list.partidas.map((x) => x.name), ['Partida 1']);
+
+  const created = await adm('partida-create', { name: 'Navidad', copy: '1' });
+  assert.equal(created.partidas.length, 2);
+  const p2 = created.created;
+  assert.equal((await adm('partida-create', { name: 'navidad' })).status, 409, 'nombre repetido');
+  assert.equal((await adm('partida-rename', { p: p2, name: 'Año nuevo' })).partidas[1].name, 'Año nuevo');
+  assert.equal((await call('jeopardy/state', { p: '99' })).status, 404);
+  assert.equal((await call('admin/jeopardy/partida-create', { key: 'mala', name: 'X' })).status, 401);
+
+  // La partida 2 empieza sin equipos ni jugadores y con el tablero copiado.
+  const s2 = await call('jeopardy/state', { p: p2 });
+  assert.deepEqual([s2.teams.length, s2.players.length], [0, 0]);
+  assert.equal(s2.categories.length, 5);
+  assert.equal((await call('jeopardy/join', { name: 'Ana', pin: '1234', p: p2, team: 't1' })).status, 403, 'Ana está en la 1, no en la 2');
+
+  // Organizador distinto por partida.
+  const carla = { name: 'Carla', pin: '1234' };
+  assert.equal((await adm('organizer-set', { p: p2, name: 'Carla', on: true })).partidas[1].organizers[0], 'Carla');
+  assert.equal((await call('admin/jeopardy/state', { organizer: carla, p: p2 })).status, 200);
+  assert.equal((await call('admin/jeopardy/state', { organizer: carla, p: '1' })).status, 403, 'solo organiza la 2');
+  assert.deepEqual((await call('jeopardy/me', carla)).partidas, [{ id: p2, name: 'Año nuevo' }]);
+  const team = (await call('admin/jeopardy/team-add', { organizer: carla, p: p2, name: 'Verdes' })).teams[0];
+  await call('admin/jeopardy/assign', { organizer: carla, p: p2, name: 'Ana', team: team.id });
+  assert.equal((await call('jeopardy/state', { p: p2 })).players[0].name, 'Ana', 'la misma persona puede estar en varias partidas');
+  assert.equal((await play('state', {})).teams.length, 2, 'la partida 1 no cambió');
+  assert.equal((await call('admin/jeopardy/partidas', { organizer: carla })).status, 401, 'la lista de partidas es del organizador general');
+
+  // Los puntos y las preguntas de una no afectan a la otra.
+  await adm('pick', { p: p2, c: 0, r: 0 });
+  assert.equal((await play('state', {})).current, null);
+  assert.deepEqual((await adm('partidas', {})).partidas.map((x) => [x.name, x.teams, x.players.length]), [['Partida 1', 2, 2], ['Año nuevo', 1, 1]]);
+
+  assert.equal((await adm('partida-delete', { p: p2 })).partidas.length, 1);
+  assert.equal((await adm('partida-delete', { p: '1' })).status, 409, 'debe quedar una');
+});
+
+test('jeopardy: organizadores con su cuenta, y agregar o quitar miembros', async () => {
+  const { j, admin, call, rojos } = await jeopardySetup();
+  const org = { name: 'Carla', pin: '1234' };
+  const asOrg = (path, data) => call(`admin/jeopardy/${path}`, { organizer: org, p: '1', ...data });
+
+  assert.equal((await call('jeopardy/me', org)).organizer, false);
+  assert.equal((await asOrg('state')).status, 403, 'todavía no es organizadora');
+  assert.equal((await j('organizer-set', { name: 'carla', on: true })).partidas[0].organizers[0], 'Carla');
+  assert.equal((await j('organizer-set', { name: 'Fulano', on: true })).status, 404);
+  assert.equal((await call('jeopardy/me', org)).organizer, true);
+
+  assert.equal((await asOrg('state')).registered.length, 3);
+  assert.equal((await asOrg('pick', { c: 0, r: 0 })).current.status, 'reading');
+  assert.equal((await call('admin/jeopardy/state', { p: '1', organizer: { name: 'Carla', pin: '0000' } })).status, 401, 'contraseña mala');
+  assert.equal((await call('admin/jeopardy/state', { p: '1', organizer: { name: 'Ana', pin: '1234' } })).status, 403, 'otra persona no');
+  assert.equal((await asOrg('member-add', { names: 'Zoe' })).status, 401, 'agregar miembros es solo con la clave');
+  assert.equal((await asOrg('organizer-set', { name: 'Ana', on: true })).status, 401);
+  assert.equal((await call('admin/draw', { organizer: org })).status, 401, 'el sorteo sigue siendo solo del organizador general');
+
+  // miembros
+  assert.deepEqual((await j('member-add', { names: 'Zoe, Memo' })).pending, ['Zoe', 'Memo']);
+  assert.equal((await j('member-add', { names: 'ana' })).status, 409);
+  await j('assign', { name: 'Zoe', team: rojos.id });
+  await asOrg('close');
+  const removed = await j('member-remove', { name: 'Zoe' });
+  assert.deepEqual(removed.pending, ['Memo']);
+  assert.ok(!(await j('state')).players.some((p) => p.name === 'Zoe'));
+  assert.equal((await j('member-remove', { name: 'Nadie' })).status, 404);
+  const afterCarla = await j('member-remove', { name: 'Carla' });
+  assert.ok(!afterCarla.registered.includes('Carla'));
+  assert.deepEqual((await j('state')).organizers, []);
+  assert.equal((await admin('list')).registered.includes('Carla'), false, 'también sale del intercambio');
+});
+
+test('jeopardy: una persona puede jugar y organizar en varias partidas', async () => {
+  const { admin, call } = await jeopardySetup();
+  const adm = (path, data) => admin(`jeopardy/${path}`, data);
+  const p2 = (await adm('partida-create', { name: 'Navidad', copy: '1' })).created;
+  await adm('assign', { p: p2, name: 'Ana', team: '' });
+  assert.ok((await adm('partidas', {})).partidas.every((x) => x.players.includes('Ana')), 'Ana juega en las dos');
+  assert.equal((await adm('organizer-set', { p: '1', name: 'Carla', on: true })).status, 200);
+  assert.equal((await adm('organizer-set', { p: p2, name: 'Carla', on: true })).status, 200, 'también organiza la otra');
+  const me = await call('jeopardy/me', { name: 'Carla', pin: '1234' });
+  assert.deepEqual(me.partidas.map((x) => x.id).sort(), ['1', p2].sort());
+  assert.equal((await adm('organizer-set', { p: '1', name: 'Carla', on: false })).status, 200);
+  assert.deepEqual((await call('jeopardy/me', { name: 'Carla', pin: '1234' })).partidas.map((x) => x.id), [p2], 'quitarla de una no afecta la otra');
+});
+
+test('jeopardy: se puede renombrar un equipo', async () => {
+  const { j, rojos, azules, state } = await jeopardySetup();
+  assert.equal((await j('team-rename', { id: rojos.id, name: 'Los Cracks' })).status, 200);
+  assert.equal((await j('team-rename', { id: azules.id, name: 'los cracks' })).status, 409, 'nombre repetido');
+  assert.ok((await state()).teams.some((t) => t.id === rojos.id && t.name === 'Los Cracks'));
+});
+
+test('jeopardy: repartir al azar parejo por grupos, sin tocar a quien no tiene grupo', async () => {
+  const { j, play, call, state } = await jeopardySetup();
+  await call('register', { name: 'Dan', pin: '1234' });
+  for (const [name, group] of [['Ana', 1], ['Beto', 1], ['Carla', 2], ['Dan', 2]]) {
+    await j('assign', { name, team: '' });
+    assert.equal((await j('group-set', { name, group })).status, 200);
+  }
+  assert.equal((await j('group-set', { name: 'Ana', group: 9 })).status, 400);
+  assert.ok((await state()).players.every((p) => p.group === undefined), 'los jugadores no ven los grupos');
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await j('teams-random', {})).status, 200);
+    const { teams, players } = await j('state', {});
+    const team = (n) => players.find((p) => p.name === n).team;
+    assert.notEqual(team('Ana'), team('Beto'), 'un grupo se reparte entre equipos distintos');
+    assert.notEqual(team('Carla'), team('Dan'));
+    assert.ok(teams.every((t) => players.filter((p) => p.team === t.id).length === 2), 'equipos parejos');
+  }
+  await j('group-set', { name: 'Dan', group: '' });
+  await j('assign', { name: 'Dan', team: '' });
+  await j('teams-random', {});
+  assert.equal((await j('state', {})).players.find((p) => p.name === 'Dan').team, null, 'sin grupo no se mueve');
+});
+
+test('jeopardy: una pregunta puede llevar foto y los jugadores la ven al abrirla', async () => {
+  const { j, state, play } = await jeopardySetup();
+  const board = (await j('state', {})).board;
+  const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+  board.categories[0].clues[0].img = jpeg;
+  assert.equal((await j('save-board', { board })).status, 200);
+  const picked = await j('pick', { c: 0, r: 0 });
+  assert.equal(picked.current.img, jpeg);
+  assert.equal((await state()).current.img, jpeg, 'los jugadores ven la foto');
+  await j('close', {});
+  for (const bad of ['http://evil.example/x.jpg', 'data:text/html;base64,PGI+', 'javascript:alert(1)', `data:image/jpeg;base64,${'A'.repeat(130_000)}`]) {
+    board.categories[0].clues[0].img = bad;
+    assert.equal((await j('save-board', { board })).status, 400, bad.slice(0, 30));
+  }
+  assert.ok(play);
+});
+
+test('jeopardy: registrar a alguien con nombre parecido no se lleva el lugar de otra cuenta', async () => {
+  const { j, call } = await jeopardySetup();
+  await j('organizer-set', { name: 'Ana', on: true });
+  await call('register', { name: 'Ana2', pin: '1234' });
+  const state = await j('state', {});
+  assert.ok(state.players.some((p) => p.name === 'Ana'), 'Ana sigue como jugadora');
+  assert.ok(!state.players.some((p) => p.name === 'Ana2'), 'Ana2 no hereda su lugar');
+  assert.deepEqual(state.organizers, ['Ana'], 'ni su rol de organizadora');
+});
+
+test('jeopardy: con la respuesta revelada se marca acertó o falló y los puntos se aplican solos', async () => {
+  const { j, rojos, azules, state } = await jeopardySetup();
+  await j('pick', { c: 1, r: 1 }); // 200 puntos
+  assert.equal((await j('award', { team: rojos.id, correct: true })).status, 409, 'antes de revelar no se puede');
+  await j('reveal', {});
+  const ok = await j('award', { team: rojos.id, correct: true });
+  assert.equal(ok.teams.find((t) => t.id === rojos.id).score, 200);
+  assert.equal((await j('award', { team: azules.id, correct: true })).status, 409, 'ya tiene resultado');
+  await j('close', {});
+  await j('pick', { c: 1, r: 2 }); // 300 puntos, sin descuento por fallar
+  await j('reveal', {});
+  const bad = await j('award', { team: azules.id, correct: false });
+  assert.equal(bad.teams.find((t) => t.id === azules.id).score, 0);
+  assert.equal((await state()).current.result.correct, false);
+  assert.equal((await j('award', { team: 'zzz', correct: true })).status, 409);
+});
+
+test('jeopardy: con el Asistente abierto se califica sin mostrar la respuesta y se puede robar puntos', async () => {
+  const { j, play, buzz, rojos, azules, state } = await jeopardySetup();
+  assert.equal((await j('state', {})).assistant, false, 'sin Asistente');
+  assert.equal((await state()).assistant, undefined, 'los jugadores no ven este dato');
+  await j('pick', { c: 1, r: 1 }); // 200 puntos
+  await j('open');
+  await buzz('Ana');
+  assert.equal((await j('judge', { correct: false, steal: true })).status, 409, 'sin Asistente hay que mostrar la respuesta primero');
+  assert.equal((await j('assistant-ping', {})).assistant, true);
+  // falló: robo de puntos, y la respuesta sigue oculta en pantalla
+  const steal = await j('judge', { correct: false, steal: true });
+  assert.equal(steal.current.status, 'open');
+  assert.deepEqual(steal.current.locked, [rojos.id]);
+  assert.equal((await state()).current.a, undefined);
+  assert.equal((await buzz('Ana')).status, 409, 'su equipo ya no puede');
+  await buzz('Beto');
+  const won = await j('judge', { correct: true });
+  assert.equal(won.current.status, 'done');
+  assert.equal(won.teams.find((t) => t.id === azules.id).score, 200);
+  assert.ok((await state()).current.a, 'al terminar todos ven la respuesta');
+  assert.ok(play);
+});
+
+test('jeopardy: si todos fallan robando, la pregunta termina sin puntos', async () => {
+  const { j, buzz, state } = await jeopardySetup();
+  await j('assistant-ping', {});
+  await j('pick', { c: 0, r: 0 });
+  await j('open');
+  await buzz('Ana'); await j('judge', { correct: false, steal: true });
+  await buzz('Beto');
+  const end = await j('judge', { correct: false, steal: true });
+  assert.equal(end.current.status, 'done');
+  assert.equal(end.current.result, null);
+  assert.ok((await state()).current.a);
+});
+
+test('jeopardy: tras mostrar la respuesta, fallar termina la pregunta (sin robo)', async () => {
+  const { j, buzz, rojos } = await jeopardySetup();
+  await j('assistant-ping', {});
+  await j('pick', { c: 0, r: 0 });
+  await j('open');
+  await buzz('Ana');
+  await j('reveal');
+  const out = await j('judge', { correct: false, steal: true });
+  assert.equal(out.current.status, 'done', 'ya era pública: no se puede robar');
+  assert.equal(out.current.result.correct, false);
+  assert.equal(out.teams.find((t) => t.id === rojos.id).score, 0);
+});
+

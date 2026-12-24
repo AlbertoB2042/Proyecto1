@@ -1,0 +1,571 @@
+// Jeopardy familiar con varias partidas.
+// - Registro "partidas": la lista de partidas (id y nombre).
+// - Un registro por partida ("partida-<id>"): su tablero, equipos, jugadores, organizadores y el estado en vivo.
+// Los jugadores entran con la misma cuenta del intercambio (nombre + 4 números).
+import { randomInt } from 'node:crypto';
+import { SAMPLE_BOARD } from './ejemplo.mjs';
+
+export const INDEX_ID = 'partidas';
+export const gameId = (id) => `partida-${id}`;
+
+const LIMITS = { image: 120_000, images: 260_000, groups: 6, categories: 8, rows: 8, teams: 8, partidas: 20, name: 40, q: 300, a: 300, step: 1000, adjust: 100000 };
+
+export const emptyIndex = () => ({ items: [{ id: '1', name: 'Partida 1' }], next: 2 });
+
+export const emptyGame = () => ({
+  board: structuredClone(SAMPLE_BOARD),
+  teams: [], // { id, name, score }
+  nextTeam: 1,
+  members: {}, // nombre sin acentos → { name, team | null, group?: 1-6 }: quienes están asignados a esta partida
+  organizers: {}, // nombre sin acentos → nombre: quienes la llevan con su cuenta
+  used: {}, // "columna-fila" → true
+  // null o { c, r, status: reading | open | answering | done, buzz: {name, team} | null, locked: [equipos], result }
+  current: null,
+});
+
+/** Registro vacío para un id que todavía no existe (null si no es de este módulo). */
+export const freshRecord = (id) => (id === INDEX_ID ? emptyIndex() : id.startsWith('partida-') ? emptyGame() : null);
+
+const cellKey = (c, r) => `${c}-${r}`;
+const valueOf = (board, r) => (r + 1) * board.step;
+
+// Rutas que solo puede usar el dueño de la clave general (tocan la lista del intercambio, las partidas o los permisos).
+export const ADMIN_ONLY = new Set(
+  ['partidas', 'partida-create', 'partida-rename', 'partida-delete', 'organizer-set', 'member-add', 'member-remove'].map(
+    (name) => `/api/admin/jeopardy/${name}`,
+  ),
+);
+
+/** Devuelve las rutas del juego. Recibe las piezas de app.mjs para no depender de ese archivo. */
+export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nameKey, isSamePerson, load, MAX_PEOPLE }) {
+  const text = (value, max, what, required = true) => {
+    const t = String(value ?? '').replace(/\s+/g, ' ').trim();
+    if (required && !t) throw new AppError(400, `Falta ${what}.`);
+    if (t.length > max) throw new AppError(400, `${what[0].toUpperCase()}${what.slice(1)} no puede pasar de ${max} letras.`);
+    return t;
+  };
+
+  // Foto opcional de una pregunta: JPEG chico en data URL (el navegador la reduce antes de mandarla).
+  let photoBytes = 0;
+  const photo = (value) => {
+    const img = String(value);
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img)) throw new AppError(400, 'La foto debe ser una imagen JPEG.');
+    if (img.length > LIMITS.image) throw new AppError(400, 'Una foto es demasiado pesada.');
+    photoBytes += img.length;
+    if (photoBytes > LIMITS.images) throw new AppError(400, 'Las fotos del juego pesan demasiado en total; usa menos o más chicas.');
+    return img;
+  };
+
+  function cleanBoard(value) {
+    photoBytes = 0;
+    const { categories, step, penalty } = value ?? {};
+    if (!Array.isArray(categories) || !categories.length || categories.length > LIMITS.categories) {
+      throw new AppError(400, `Usa de 1 a ${LIMITS.categories} categorías.`);
+    }
+    const rows = categories[0]?.clues?.length;
+    if (!Number.isInteger(rows) || rows < 1 || rows > LIMITS.rows) throw new AppError(400, `Usa de 1 a ${LIMITS.rows} filas.`);
+    const base = Number(step);
+    if (!Number.isInteger(base) || base < 1 || base > LIMITS.step) throw new AppError(400, `El valor base va de 1 a ${LIMITS.step}.`);
+    return {
+      step: base,
+      penalty: penalty === true,
+      categories: categories.map((category, c) => {
+        if (!Array.isArray(category?.clues) || category.clues.length !== rows) {
+          throw new AppError(400, 'Todas las categorías necesitan el mismo número de preguntas.');
+        }
+        return {
+          name: text(category.name, LIMITS.name, `el nombre de la categoría ${c + 1}`),
+          clues: category.clues.map((clue, r) => ({
+            q: text(clue?.q, LIMITS.q, `la pregunta ${r + 1} de la categoría ${c + 1}`),
+            a: text(clue?.a, LIMITS.a, `la respuesta ${r + 1} de la categoría ${c + 1}`),
+            ...(clue?.img ? { img: photo(clue.img) } : {}),
+          })),
+        };
+      }),
+    };
+  }
+
+  // ---------- Partidas ----------
+  const index = async (store) => (await load(store, INDEX_ID)).state;
+
+  /** Valida el id de partida que manda el cliente y devuelve su nombre y el id de su registro. */
+  async function partida(store, body) {
+    const id = String(body?.p ?? '');
+    const found = (await index(store)).items.find((item) => item.id === id);
+    if (!found) throw new AppError(404, 'Esa partida no existe.');
+    return { ...found, record: gameId(id) };
+  }
+
+  /** Lo que ve cualquiera. Las respuestas solo salen para el organizador o cuando la pregunta termina. */
+  function view(state, meta, admin = false) {
+    const { board, current } = state;
+    const clue = current && board.categories[current.c]?.clues[current.r];
+    return {
+      id: meta.id,
+      name: meta.name,
+      step: board.step,
+      penalty: board.penalty,
+      rows: board.categories[0].clues.length,
+      categories: board.categories.map((c) => c.name),
+      used: state.used,
+      teams: state.teams,
+      // El grupo (afinidad de conocimientos) solo lo ve quien organiza.
+      players: Object.values(state.members).map((m) => (admin ? m : { name: m.name, team: m.team })),
+      organizers: admin ? Object.values(state.organizers ?? {}) : undefined,
+      // ¿Hay un Asistente abierto? Con uno abierto, el organizador ve la respuesta ahí y califica sin mostrarla en el tablero.
+      assistant: admin ? assistantOpen(state) : undefined,
+      current: current && {
+        c: current.c,
+        r: current.r,
+        category: board.categories[current.c].name,
+        value: valueOf(board, current.r),
+        q: clue.q,
+        img: clue.img,
+        a: admin || current.status === 'done' || current.shown ? clue.a : undefined,
+        shown: !!current.shown,
+        status: current.status,
+        buzz: current.buzz,
+        locked: current.locked,
+        result: current.result ?? null,
+      },
+    };
+  }
+
+  const ASSISTANT_MS = 12_000; // el Asistente avisa cada pocos segundos que sigue abierto
+  const assistantOpen = (state) => Date.now() - (state.assistantAt ?? 0) < ASSISTANT_MS;
+  const teamOf = (state, id) => state.teams.find((t) => t.id === id);
+  const playing = (state, status) => {
+    if (!state.current) throw new AppError(409, 'No hay una pregunta abierta.');
+    if (state.current.status !== status) throw new AppError(409, 'Esa acción ya no aplica a esta pregunta.');
+    return state.current;
+  };
+
+  /** Cambia una partida y devuelve su vista de organizador. */
+  const admin = async (store, body, change) => {
+    const meta = await partida(store, body);
+    return transaction(store, (state) => (change(state), view(state, meta, true)), meta.record);
+  };
+
+  // Participantes posibles: los registrados en el intercambio y los que el organizador espera y aún no se registran.
+  const roster = async (store) => {
+    const { state } = await load(store);
+    const registered = Object.values(state.people).map((p) => p.name).sort((a, b) => a.localeCompare(b, 'es'));
+    const pending = (state.expected ?? []).filter((name) => !registered.some((other) => isSamePerson(name, other)));
+    return { registered, pending };
+  };
+  const knownMember = async (store, rawName) => {
+    const name = cleanName(rawName);
+    const { registered, pending } = await roster(store);
+    const known = [...registered, ...pending].find((n) => nameKey(n) === nameKey(name));
+    if (!known) throw new AppError(404, 'Esa persona no es parte del intercambio.');
+    return known;
+  };
+
+  const stateOf = async (store, body) => {
+    const meta = await partida(store, body);
+    const { state } = await load(store, meta.record);
+    return { ...view(state, meta, true), ...(await roster(store)), board: state.board };
+  };
+
+  /** Resumen de cada partida (para listas): nombre, equipos, jugadores y organizadores. */
+  async function summaries(store) {
+    const { items } = await index(store);
+    return Promise.all(
+      items.map(async (item) => {
+        const { state } = await load(store, gameId(item.id));
+        return {
+          id: item.id,
+          name: item.name,
+          teams: state.teams.length,
+          players: Object.values(state.members).map((m) => m.name),
+          organizers: Object.values(state.organizers ?? {}),
+        };
+      }),
+    );
+  }
+
+  // Cuando alguien que estaba pendiente se registra (aunque lo haga con apellidos o apodo distinto), conserva su lugar.
+  const adopt = async (store, fullName) => {
+    const key = nameKey(fullName);
+    // Solo se adopta a quien sigue pendiente: quien ya tiene cuenta conserva su lugar aunque el nombre se parezca ("prueba" y "prueba1").
+    const taken = new Set(Object.values((await load(store)).state.people).map((person) => nameKey(person.name)));
+    for (const item of (await index(store)).items) {
+      await transaction(
+        store,
+        (state) => {
+          for (const [oldKey, member] of Object.entries(state.members)) {
+            if (oldKey !== key && !taken.has(oldKey) && !state.members[key] && isSamePerson(member.name, fullName)) {
+              delete state.members[oldKey];
+              state.members[key] = { ...member, name: fullName };
+            }
+          }
+          const organizers = (state.organizers ??= {});
+          for (const [oldKey, name] of Object.entries(organizers)) {
+            if (oldKey !== key && !taken.has(oldKey) && !organizers[key] && isSamePerson(name, fullName)) {
+              delete organizers[oldKey];
+              organizers[key] = fullName;
+            }
+          }
+        },
+        gameId(item.id),
+      );
+    }
+  };
+
+  /** ¿Quien trae nombre y contraseña organiza esta partida? (valida la contraseña igual que un jugador). */
+  const authorize = async (store, credentials, body) => {
+    const person = await asPerson(store, credentials ?? {});
+    const meta = await partida(store, body);
+    const { state } = await load(store, meta.record);
+    if (!state.organizers?.[nameKey(person.name)]) throw new AppError(403, 'No organizas esta partida.');
+  };
+
+  const assign = (state, name, team) => {
+    if (team && !teamOf(state, team)) throw new AppError(404, 'Ese equipo no existe.');
+    if (state.current && state.current.status !== 'done') {
+      throw new AppError(409, 'Espera a que termine la pregunta para cambiar de equipo.');
+    }
+    state.members[nameKey(name)] = { ...state.members[nameKey(name)], name, team: team || null };
+  };
+
+  const routes = {
+    // ----- Jugadores -----
+    '/api/jeopardy/list': async (store) => ({ partidas: await summaries(store) }),
+
+    '/api/jeopardy/state': async (store, body) => {
+      const meta = await partida(store, body);
+      return view((await load(store, meta.record)).state, meta);
+    },
+
+    '/api/jeopardy/join': async (store, body) => {
+      const person = await asPerson(store, body);
+      const meta = await partida(store, body);
+      return transaction(
+        store,
+        (state) => {
+          if (!state.members[nameKey(person.name)]) throw new AppError(403, 'No estás asignado a esta partida.');
+          if (!body.team) throw new AppError(400, 'Elige un equipo.');
+          assign(state, person.name, String(body.team));
+          return view(state, meta);
+        },
+        meta.record,
+      );
+    },
+
+    '/api/jeopardy/buzz': async (store, body) => {
+      const person = await asPerson(store, body);
+      const meta = await partida(store, body);
+      return transaction(
+        store,
+        (state) => {
+          const cur = state.current;
+          if (cur?.status === 'answering') throw new AppError(409, `${cur.buzz.name} se adelantó.`);
+          if (cur?.status !== 'open') throw new AppError(409, 'El timbre todavía no está abierto.');
+          const member = state.members[nameKey(person.name)];
+          if (!member?.team) throw new AppError(409, 'Primero elige tu equipo.');
+          if (cur.locked.includes(member.team)) throw new AppError(409, 'Tu equipo ya falló en esta pregunta.');
+          cur.status = 'answering';
+          cur.buzz = { name: person.name, team: member.team };
+          return view(state, meta);
+        },
+        meta.record,
+      );
+    },
+
+    // Partidas que organiza esta cuenta.
+    '/api/jeopardy/me': async (store, body) => {
+      const person = await asPerson(store, body);
+      const mine = [];
+      for (const item of (await index(store)).items) {
+        const { state } = await load(store, gameId(item.id));
+        if (state.organizers?.[nameKey(person.name)]) mine.push({ id: item.id, name: item.name });
+      }
+      return { partidas: mine, organizer: mine.length > 0 };
+    },
+
+    // ----- Solo organizador general: partidas, permisos y miembros -----
+    '/api/admin/jeopardy/partidas': async (store) => ({ partidas: await summaries(store), ...(await roster(store)) }),
+
+    '/api/admin/jeopardy/partida-create': async (store, body) => {
+      const name = text(body.name, LIMITS.name, 'el nombre de la partida');
+      const copy = body.copy ? await partida(store, { p: body.copy }) : null;
+      const board = copy ? structuredClone((await load(store, copy.record)).state.board) : null;
+      const created = await transaction(
+        store,
+        (state) => {
+          if (state.items.length >= LIMITS.partidas) throw new AppError(409, `Máximo ${LIMITS.partidas} partidas.`);
+          if (state.items.some((item) => nameKey(item.name) === nameKey(name))) throw new AppError(409, 'Ya hay una partida con ese nombre.');
+          const item = { id: String(state.next++), name };
+          state.items.push(item);
+          return item;
+        },
+        INDEX_ID,
+      );
+      if (board) await transaction(store, (state) => { state.board = board; }, gameId(created.id));
+      return { partidas: await summaries(store), created: created.id };
+    },
+
+    '/api/admin/jeopardy/partida-rename': async (store, body) => {
+      const name = text(body.name, LIMITS.name, 'el nombre de la partida');
+      await partida(store, body);
+      await transaction(
+        store,
+        (state) => {
+          if (state.items.some((item) => item.id !== body.p && nameKey(item.name) === nameKey(name))) throw new AppError(409, 'Ya hay una partida con ese nombre.');
+          state.items.find((item) => item.id === body.p).name = name;
+        },
+        INDEX_ID,
+      );
+      return { partidas: await summaries(store) };
+    },
+
+    // Solo se quita de la lista; no se puede quedar sin ninguna.
+    '/api/admin/jeopardy/partida-delete': async (store, body) => {
+      await partida(store, body);
+      await transaction(
+        store,
+        (state) => {
+          if (state.items.length <= 1) throw new AppError(409, 'Debe quedar al menos una partida.');
+          state.items = state.items.filter((item) => item.id !== body.p);
+        },
+        INDEX_ID,
+      );
+      return { partidas: await summaries(store) };
+    },
+
+    '/api/admin/jeopardy/organizer-set': async (store, body) => {
+      const known = await knownMember(store, body.name);
+      await admin(store, body, (state) => {
+        const organizers = (state.organizers ??= {});
+        if (body.on === true) organizers[nameKey(known)] = known;
+        else delete organizers[nameKey(known)];
+      });
+      return { partidas: await summaries(store) };
+    },
+
+    // Agregar o quitar miembros cambia la lista del intercambio (es la misma gente).
+    '/api/admin/jeopardy/member-add': async (store, body) => {
+      const names = String(body.names ?? '').split(/[,\n]/).filter((n) => n.trim()).map(cleanName);
+      if (!names.length) throw new AppError(400, 'Escribe al menos un nombre.');
+      await transaction(store, (state) => {
+        const known = () => [...Object.values(state.people).map((p) => p.name), ...(state.expected ??= [])];
+        for (const name of names) {
+          if (known().some((other) => isSamePerson(name, other) || isSamePerson(other, name))) throw new AppError(409, `${name} ya está en la lista.`);
+          if (known().length >= MAX_PEOPLE) throw new AppError(409, 'La lista está llena.');
+          state.expected.push(name);
+        }
+      });
+      return { partidas: await summaries(store), ...(await roster(store)) };
+    },
+
+    '/api/admin/jeopardy/member-remove': async (store, body) => {
+      const name = cleanName(body.name);
+      await transaction(store, (state) => {
+        const person = state.people[nameKey(name)];
+        if (person && state.drawn) throw new AppError(409, 'El sorteo ya se hizo: anúlalo antes de quitar a alguien del intercambio.');
+        const same = (other) => nameKey(other) === nameKey(name) || isSamePerson(other, name);
+        if (!person && !(state.expected ?? []).some(same)) throw new AppError(404, 'No está en la lista.');
+        delete state.people[nameKey(name)];
+        state.expected = (state.expected ?? []).filter((other) => !same(other));
+      });
+      for (const item of (await index(store)).items) {
+        await transaction(
+          store,
+          (state) => {
+            delete state.members[nameKey(name)];
+            delete (state.organizers ??= {})[nameKey(name)];
+          },
+          gameId(item.id),
+        );
+      }
+      return { partidas: await summaries(store), ...(await roster(store)) };
+    },
+
+    // ----- Organizador general u organizador de esa partida -----
+    '/api/admin/jeopardy/state': (store, body) => stateOf(store, body),
+
+    '/api/admin/jeopardy/save-board': (store, body) => {
+      const board = cleanBoard(body.board);
+      return admin(store, body, (state) => {
+        state.board = board;
+        state.used = {};
+        state.current = null;
+      });
+    },
+
+    '/api/admin/jeopardy/team-add': (store, body) => {
+      const name = cleanName(body.name);
+      return admin(store, body, (state) => {
+        if (state.teams.length >= LIMITS.teams) throw new AppError(409, `Máximo ${LIMITS.teams} equipos.`);
+        if (state.teams.some((t) => nameKey(t.name) === nameKey(name))) throw new AppError(409, 'Ya hay un equipo con ese nombre.');
+        state.teams.push({ id: `t${state.nextTeam++}`, name, score: 0 });
+      });
+    },
+
+    '/api/admin/jeopardy/team-rename': (store, body) => {
+      const name = cleanName(body.name);
+      return admin(store, body, (state) => {
+        const team = teamOf(state, body.id);
+        if (!team) throw new AppError(404, 'Ese equipo no existe.');
+        if (state.teams.some((t) => t.id !== team.id && nameKey(t.name) === nameKey(name))) throw new AppError(409, 'Ya hay un equipo con ese nombre.');
+        team.name = name;
+      });
+    },
+
+    '/api/admin/jeopardy/team-remove': (store, body) =>
+      admin(store, body, (state) => {
+        if (state.current && state.current.status !== 'done') throw new AppError(409, 'Termina la pregunta primero.');
+        if (!teamOf(state, body.id)) throw new AppError(404, 'Ese equipo no existe.');
+        state.teams = state.teams.filter((t) => t.id !== body.id);
+        for (const member of Object.values(state.members)) if (member.team === body.id) member.team = null;
+      }),
+
+    // Mete o saca a alguien de esta partida y le pone equipo (`in: false` lo saca).
+    '/api/admin/jeopardy/assign': async (store, body) => {
+      const known = await knownMember(store, body.name);
+      return admin(store, body, (state) => {
+        if (body.in === false) {
+          if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
+          delete state.members[nameKey(known)];
+          return;
+        }
+        assign(state, known, body.team || null);
+      });
+    },
+
+    // Pone a alguien en un grupo de afinidad (1 a 6) o lo quita (`group` vacío). Sin grupo no se reparte al azar.
+    '/api/admin/jeopardy/group-set': async (store, body) => {
+      const known = await knownMember(store, body.name);
+      const group = body.group === null || body.group === '' || body.group === undefined ? null : Number(body.group);
+      if (group !== null && (!Number.isInteger(group) || group < 1 || group > LIMITS.groups)) throw new AppError(400, `Los grupos van del 1 al ${LIMITS.groups}.`);
+      return admin(store, body, (state) => {
+        const member = state.members[nameKey(known)];
+        if (!member) throw new AppError(404, 'Esa persona no está en esta partida.');
+        if (group === null) delete member.group;
+        else member.group = group;
+      });
+    },
+
+    // Reparte al azar entre los equipos que ya existen: cada grupo se divide parejo, así los equipos quedan equilibrados.
+    // Quien no tiene grupo no se mueve.
+    '/api/admin/jeopardy/teams-random': (store, body) =>
+      admin(store, body, (state) => {
+        if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
+        if (state.teams.length < 2) throw new AppError(409, 'Crea al menos dos equipos.');
+        const byGroup = new Map();
+        for (const member of Object.values(state.members)) {
+          if (!member.group) continue;
+          if (!byGroup.has(member.group)) byGroup.set(member.group, []);
+          byGroup.get(member.group).push(member);
+        }
+        if (!byGroup.size) throw new AppError(409, 'Nadie tiene grupo todavía.');
+        let turn = randomInt(state.teams.length);
+        for (const [, people] of [...byGroup].sort((x, y) => x[0] - y[0])) {
+          for (let i = people.length - 1; i > 0; i--) {
+            const j = randomInt(i + 1);
+            [people[i], people[j]] = [people[j], people[i]];
+          }
+          for (const member of people) member.team = state.teams[turn++ % state.teams.length].id;
+        }
+      }),
+
+    '/api/admin/jeopardy/pick': (store, body) =>
+      admin(store, body, (state) => {
+        const { c, r } = body;
+        const rows = state.board.categories[0].clues.length;
+        if (!Number.isInteger(c) || !Number.isInteger(r) || c < 0 || r < 0 || c >= state.board.categories.length || r >= rows) {
+          throw new AppError(400, 'Esa casilla no existe.');
+        }
+        if (state.current) throw new AppError(409, 'Cierra la pregunta actual primero.');
+        if (state.used[cellKey(c, r)]) throw new AppError(409, 'Esa pregunta ya salió.');
+        if (!state.teams.length) throw new AppError(409, 'Crea al menos un equipo.');
+        state.used[cellKey(c, r)] = true;
+        state.current = { c, r, status: 'reading', buzz: null, locked: [] };
+      }),
+
+    '/api/admin/jeopardy/open': (store, body) => admin(store, body, (state) => (playing(state, 'reading').status = 'open')),
+
+    // El Asistente (pantalla privada del organizador) avisa que sigue abierto.
+    '/api/admin/jeopardy/assistant-ping': (store, body) =>
+      admin(store, body, (state) => {
+        state.assistantAt = Date.now();
+      }),
+
+    // Acertó o falló. Con un Asistente abierto se califica sin mostrar la respuesta en el tablero; sin Asistente,
+    // primero hay que mostrarla. `steal: true` (falló con la respuesta aún oculta): ese equipo queda bloqueado y el timbre
+    // se reabre para los demás. Los puntos se aplican solos.
+    '/api/admin/jeopardy/judge': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = playing(state, 'answering');
+        if (!cur.shown && !assistantOpen(state)) throw new AppError(409, 'Primero muestra la respuesta, o abre el Asistente para calificar sin mostrarla.');
+        const team = teamOf(state, cur.buzz.team);
+        const value = valueOf(state.board, cur.r);
+        const correct = body.correct === true;
+        if (correct) team.score += value;
+        else if (state.board.penalty) team.score -= value;
+        if (!correct && body.steal === true && !cur.shown) {
+          cur.locked.push(team.id);
+          cur.buzz = null;
+          cur.status = state.teams.some((t) => !cur.locked.includes(t.id)) ? 'open' : 'done';
+          if (cur.status === 'done') cur.result = null;
+          return;
+        }
+        cur.result = { team: team.id, name: cur.buzz.name, correct };
+        cur.status = 'done';
+      }),
+
+    // Con la respuesta ya revelada, el organizador marca si ese equipo acertó o falló y los puntos se aplican solos.
+    '/api/admin/jeopardy/award': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = playing(state, 'done');
+        if (cur.result) throw new AppError(409, 'Esta pregunta ya tiene resultado.');
+        const team = teamOf(state, body.team);
+        if (!team) throw new AppError(404, 'Ese equipo no existe.');
+        const value = valueOf(state.board, cur.r);
+        if (body.correct === true) {
+          team.score += value;
+          cur.result = { team: team.id, name: null, correct: true };
+        } else {
+          if (state.board.penalty) team.score -= value;
+          cur.result = { team: team.id, name: null, correct: false };
+        }
+      }),
+
+    // Nadie supo: se muestra la respuesta.
+    '/api/admin/jeopardy/reveal': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = state.current;
+        if (!cur || cur.status === 'done') throw new AppError(409, 'No hay nada que mostrar.');
+        // Con un equipo contestando, la respuesta se muestra y falta que el organizador diga si acertó.
+        if (cur.status === 'answering') { cur.shown = true; return; }
+        cur.status = 'done';
+      }),
+
+    // Cerrar una pregunta que todavía no se leía devuelve la casilla al tablero.
+    '/api/admin/jeopardy/close': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = state.current;
+        if (cur?.status === 'reading') delete state.used[cellKey(cur.c, cur.r)];
+        state.current = null;
+      }),
+
+    '/api/admin/jeopardy/score': (store, body) => {
+      const delta = Number(body.delta);
+      if (!Number.isInteger(delta) || Math.abs(delta) > LIMITS.adjust) throw new AppError(400, 'Puntos inválidos.');
+      return admin(store, body, (state) => {
+        const team = teamOf(state, body.team);
+        if (!team) throw new AppError(404, 'Ese equipo no existe.');
+        team.score += delta;
+      });
+    },
+
+    '/api/admin/jeopardy/reset': (store, body) =>
+      admin(store, body, (state) => {
+        for (const team of state.teams) team.score = 0;
+        state.used = {};
+        state.current = null;
+      }),
+  };
+
+  return { routes, adopt, authorize };
+}
