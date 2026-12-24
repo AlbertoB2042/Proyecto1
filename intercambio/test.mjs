@@ -585,3 +585,32 @@ test('jeopardy: el sorteo mezcla el orden de salida pero cada bombo queda parejo
   }
   assert.ok(mixed, 'en alguna ronda los primeros nombres no son todos del mismo bombo');
 });
+
+test('jeopardy: reacciones de los participantes, con límite de una por segundo', async () => {
+  const { play, state } = await jeopardySetup();
+  assert.equal((await play('react', { name: 'Ana', pin: '1234', kind: 'zombi' })).status, 400);
+  assert.equal((await play('react', { name: 'Ana', pin: '9999', kind: 'like' })).status, 401);
+  const first = await play('react', { name: 'Ana', pin: '1234', kind: 'celebrar' });
+  assert.equal(first.status, 200);
+  assert.equal(first.reactions.at(-1).kind, 'celebrar');
+  assert.equal(first.reactions.at(-1).name, 'Ana');
+  assert.equal((await play('react', { name: 'Ana', pin: '1234', kind: 'like' })).status, 429, 'demasiado seguido');
+  const other = await play('react', { name: 'Beto', pin: '1234', kind: 'marciano' });
+  assert.deepEqual(other.reactions.map((r) => r.kind), ['celebrar', 'marciano']);
+  assert.equal((await state()).reactions.length, 2, 'todos ven las reacciones recientes');
+});
+
+test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', async () => {
+  const { j, state } = await jeopardySetup();
+  assert.equal((await j('timer-set', { seconds: 45 })).status, 400, 'solo 10, 20, 30 o 60');
+  assert.equal((await j('timer-start', {})).status, 409, 'sin pregunta no hay cuenta');
+  assert.equal((await j('timer-set', { seconds: 10 })).timerSeconds, 10);
+  await j('pick', { c: 0, r: 0 });
+  assert.equal((await state()).current.timer, undefined, 'todavía no arranca');
+  const started = await j('timer-start', {});
+  assert.ok(started.current.timer.left > 8000 && started.current.timer.left <= 10000);
+  assert.ok((await state()).current.timer.left > 0, 'los jugadores también ven el reloj');
+  await j('close', {});
+  await j('pick', { c: 1, r: 0 });
+  assert.equal((await state()).current.timer, undefined, 'cada pregunta empieza sin cuenta');
+});

@@ -96,6 +96,20 @@
     header.open #menu { display:flex; }
     #menu button { padding:12px 18px; font-size:1rem; text-align:left; }
   }
+  #timer-pill { display:none; }
+  body.host #timer-pill, body.assist #timer-pill { display:block; position:fixed; bottom:10px; right:250px; z-index:20; padding:6px 12px; font-size:.85rem; font-weight:600; opacity:.55; border-radius:999px; width:auto; background:var(--card); border:1px solid var(--line); }
+  body.assist #timer-pill { right:12px; }
+  body.host #timer-pill:hover, body.assist #timer-pill:hover { opacity:1; }
+  .timer { text-align:center; font-size:clamp(2.2rem, 6vw, 4.5rem); font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .timer.low { color:#d97706; }
+  .timer.over { color:#dc2626; }
+  #reactions { position:fixed; right:14px; bottom:64px; width:110px; height:62vh; z-index:60; pointer-events:none; overflow:hidden; }
+  #reactions .float { position:absolute; bottom:0; left:var(--x); display:grid; justify-items:center; animation:rise 4.2s ease-out forwards; }
+  #reactions .float b { font-size:2.6rem; line-height:1; filter:drop-shadow(0 2px 4px rgba(0,0,0,.25)); }
+  #reactions .float small { font-size:.7rem; font-weight:600; color:var(--text); background:rgba(255,255,255,.85); border-radius:8px; padding:0 6px; max-width:100px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @keyframes rise { 0% { transform:translateY(0) scale(.5); opacity:0; } 12% { opacity:1; transform:translateY(-6vh) scale(1.1); } 100% { transform:translateY(-58vh) translateX(var(--dx)) scale(1); opacity:0; } }
+  .reacts { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; }
+  .reacts button { font-size:1.7rem; padding:8px 12px; background:var(--card); box-shadow:none; border:1px solid var(--line); border-radius:12px; line-height:1; }
   .tombola-box { display:grid; justify-items:center; gap:8px; margin:12px 0 20px; }
   .tombola { width:170px; height:170px; border-radius:50%; border:6px solid var(--violet); background:radial-gradient(circle at 35% 30%, #fff, var(--lavender)); overflow:hidden; box-shadow:0 8px 24px rgba(94,21,122,.25); }
   .drum { position:relative; width:100%; height:100%; animation:spin 4s linear infinite; }
@@ -194,6 +208,8 @@
 </style>
 </head>
 <body>
+<select id="timer-pill" aria-label="Duración de la cuenta"><option value="10">⏱ 10 s</option><option value="20">⏱ 20 s</option><option value="30">⏱ 30 s</option><option value="60">⏱ 1 min</option></select>
+<div id="reactions" aria-hidden="true"></div>
 <button id="music-btn" type="button" class="soft small" aria-label="Música">🔇 Música</button>
 <button id="proj-exit" type="button" class="soft small">☰ Menú</button>
 <header><button id="burger" type="button" aria-label="Menú" aria-expanded="false" aria-controls="menu">☰</button><h1 id="home">🏠 <span>Hub familiar</span></h1><nav id="menu"></nav></header>
@@ -302,6 +318,44 @@
   burger.onclick = () => toggleMenu(!header.classList.contains('open'));
   for (const item of sections) menu.append(el('button', { type: 'button', textContent: item.text, className: 'soft', onclick: () => { toggleMenu(false); say(); item.go(); } }));
   document.getElementById('home').onclick = () => { toggleMenu(false); say(); showHome(); };
+
+  // Cuenta regresiva de la pregunta. La duración (10, 20, 30 s o 1 min) solo se cambia en la píldora de abajo.
+  const timerPill = document.getElementById('timer-pill');
+  timerPill.onchange = () => api('admin/jeopardy/timer-set', { ...hostAuth(), seconds: Number(timerPill.value) }).catch((error) => say(error.message, 'error'));
+  const syncTimerPill = (data) => { if (document.activeElement !== timerPill) timerPill.value = String(data.timerSeconds ?? 30); };
+  // Reloj que corre solo con lo que falta (ms) que dijo el servidor; se corrige en cada actualización.
+  function timerNode(cur) {
+    const box = el('div', { className: 'timer' });
+    const end = Date.now() + cur.timer.left;
+    const tick = () => {
+      const left = Math.max(0, end - Date.now());
+      box.textContent = left > 0 ? `${Math.ceil(left / 1000)} s` : '¡Tiempo!';
+      box.classList.toggle('low', left > 0 && left <= 5000);
+      box.classList.toggle('over', left === 0);
+    };
+    tick();
+    const id = setInterval(() => { if (!box.isConnected) clearInterval(id); else tick(); }, 200);
+    return box;
+  }
+
+  // Reacciones de los participantes: salen flotando en una esquina. Solo se dibujan las nuevas (no se repiten al recargar).
+  const REACTIONS = [['like', '👍', 'Me gusta'], ['celebrar', '🎉', 'Celebrar'], ['enojo', '😡', 'Enojo'], ['marciano', '👽', 'Marciano'], ['corazon', '❤️', 'Corazón']];
+  let reactSeen = { id: null, seq: null };
+  function showReactions(data) {
+    const list = data.reactions ?? [];
+    const top = list.reduce((m, r) => Math.max(m, r.id), 0);
+    if (reactSeen.id !== data.id) { reactSeen = { id: data.id, seq: top }; return; }
+    const fresh = list.filter((r) => r.id > reactSeen.seq);
+    reactSeen.seq = Math.max(reactSeen.seq, top);
+    const layer = document.getElementById('reactions');
+    fresh.forEach((r, i) => setTimeout(() => {
+      const emoji = REACTIONS.find((x) => x[0] === r.kind)?.[1];
+      if (!emoji) return;
+      const node = el('div', { className: 'float', style: `--x:${Math.floor(Math.random() * 55)}px; --dx:${Math.floor(Math.random() * 40 - 20)}px` }, el('b', { textContent: emoji }), el('small', { textContent: r.name }));
+      layer.append(node);
+      setTimeout(() => node.remove(), 4400);
+    }, i * 300));
+  }
 
   // Música de fondo del Tablero (la que se proyecta). Los navegadores no dejan sonar solos: se activa con el botón.
   // Baja el volumen mientras hay una pregunta abierta. Se descarga una vez y suena en bucle.
@@ -764,7 +818,7 @@
   addEventListener('pagehide', () => { if (assistantOn) pingAssistant(true); });
 
   function leave() {
-    document.body.classList.remove('proj', 'host');
+    document.body.classList.remove('proj', 'host', 'assist');
     music.stop();
     view.className = '';
     stopPoll();
@@ -892,6 +946,7 @@
   }
 
   function renderPlayer(root, data, push, screen) {
+    showReactions(data);
     const me = session && data.players.find((p) => plain(p.name) === plain(session.canonical ?? session.name));
     const cur = data.current;
     const title = el('p', { className: 'center big', textContent: `🎲 ${data.name}` });
@@ -902,6 +957,7 @@
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
         el('div', { className: 'clue', textContent: cur.q }),
         cur.img ? el('img', { className: 'clue-img', src: cur.img, alt: 'Foto de la pregunta' }) : null,
+        cur.timer && cur.status !== 'done' ? timerNode(cur) : null,
         cur.status === 'open' ? el('p', { className: 'center big', textContent: cur.locked.length ? '¡Robo de puntos! Pueden contestar los equipos que no han fallado.' : '¡Timbre abierto!' }) : null,
         cur.status === 'answering' ? el('p', { className: 'center big', textContent: `🔔 ${whoText(data, cur.buzz.name, cur.buzz.team)} tocó el timbre` }) : null,
         cur.status === 'done' || cur.shown ? el('p', { className: 'center big answer', textContent: `Respuesta: ${cur.a}` }) : null,
@@ -925,7 +981,7 @@
     } else if (!cur) {
       nodes.push(card(el('p', { className: 'center note', textContent: 'Esperando la siguiente pregunta. Mira la pantalla.' })));
     } else {
-      const parts = [el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` })];
+      const parts = [el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }), cur.timer && cur.status !== 'done' ? timerNode(cur) : null];
       const failed = cur.locked.includes(me.team);
       if (cur.status === 'reading') parts.push(el('p', { className: 'center note', textContent: 'Escucha la pregunta en la pantalla… el timbre se abre en un momento.' }));
       if (cur.status === 'open') {
@@ -941,6 +997,16 @@
       if (cur.status === 'done' && resultText(data, cur)) parts.push(el('p', { className: 'center big', textContent: resultText(data, cur) }));
       nodes.push(card(...parts));
     }
+    // Reacciones: un toque y flota en la pantalla del Tablero (máximo una por segundo).
+    const reactButtons = REACTIONS.map(([kind, emoji, label]) => el('button', { type: 'button', textContent: emoji, ariaLabel: label, title: label }));
+    reactButtons.forEach((btn, i) => {
+      btn.onclick = async () => {
+        reactButtons.forEach((x) => { x.disabled = true; });
+        setTimeout(() => reactButtons.forEach((x) => { x.disabled = false; }), 1100);
+        api('jeopardy/react', { ...session, p: data.id, kind: REACTIONS[i][0] }).catch(() => {});
+      };
+    });
+    nodes.push(el('div', { className: 'reacts' }, ...reactButtons));
     root.replaceChildren(el('div', { className: 'phone' }, ...nodes));
   }
 
@@ -985,6 +1051,8 @@
   // se muestra la respuesta y luego se marca acertó o falló.
   function renderHost(root, data, push) {
     const act = (path, extra) => (e) => run(e.target, async () => push(await api('admin/jeopardy/' + path, { ...hostAuth(), ...extra })));
+    showReactions(data);
+    syncTimerPill(data);
     const cur = data.current;
     const nodes = [
       el('p', { className: 'note center', textContent: data.assistant ? '🟢 Asistente conectado' : '⚪ Sin Asistente' }),
@@ -1006,6 +1074,11 @@
       ];
       // Con el Asistente abierto, el Tablero solo muestra: los botones están en el Asistente.
       const row = (...buttons) => (data.assistant ? null : el('div', { className: 'row' }, ...buttons));
+      // Cuenta regresiva: el reloj se ve siempre; el botón de iniciar, solo sin Asistente (con Asistente está allá).
+      if (cur.status !== 'done') {
+        if (cur.timer) parts.push(timerNode(cur));
+        else if (!data.assistant) parts.push(row(button('⏱ Iniciar cuenta', act('timer-start'))));
+      }
       if (cur.status === 'reading') {
         parts.push(row(button('Abrir timbre', act('open')), button('Mostrar respuesta', act('reveal'), 'soft'), button('Cancelar pregunta', act('close'), 'soft')));
       } else if (cur.status === 'open') {
@@ -1118,12 +1191,14 @@
     leave();
     setMenu('jeopardy');
     track({ r: 'assistant' });
+    document.body.classList.add('assist');
     const content = el('div');
     shell('asistente').replaceChildren(el('h2', {}, 'Asistente: ', partidaPicker(showAssistant)), content);
     startPoll(() => api('admin/jeopardy/state', hostAuth()), (data, push) => renderAssistant(content, data, push));
   }
 
   function renderAssistant(root, data, push) {
+    syncTimerPill(data);
     const act = (path, extra) => (e) => run(e.target, async () => push(await api('admin/jeopardy/' + path, { ...hostAuth(), ...extra })));
     const cur = data.current;
     const row = (...buttons) => el('div', { className: 'row' }, ...buttons);
@@ -1148,6 +1223,7 @@
         el('div', { className: 'clue', textContent: cur.q }),
         cur.img ? el('img', { className: 'clue-img', src: cur.img, alt: 'Foto de la pregunta' }) : null,
         el('p', { className: 'center big answer', textContent: cur.a }),
+        cur.status === 'done' ? null : cur.timer ? timerNode(cur) : row(button('⏱ Iniciar cuenta', act('timer-start'))),
       ];
       if (cur.status === 'reading') {
         parts.push(row(button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft'), button('Cancelar pregunta', act('close'), 'soft')));

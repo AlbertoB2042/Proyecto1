@@ -8,6 +8,8 @@ import { SAMPLE_BOARD } from './ejemplo.mjs';
 export const INDEX_ID = 'partidas';
 export const gameId = (id) => `partida-${id}`;
 
+const TIMER_OPTIONS = [10, 20, 30, 60]; // segundos de la cuenta regresiva de una pregunta
+const REACTIONS = ['like', 'celebrar', 'enojo', 'marciano', 'corazon'];
 const LIMITS = { image: 120_000, images: 260_000, groups: 6, categories: 8, rows: 8, teams: 8, partidas: 20, name: 40, q: 300, a: 300, step: 1000, adjust: 100000 };
 
 export const emptyIndex = () => ({ items: [{ id: '1', name: 'Partida 1' }], next: 2 });
@@ -114,6 +116,9 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       organizers: admin ? Object.values(state.organizers ?? {}) : undefined,
       // ¿Hay un Asistente abierto? Con uno abierto, el organizador ve la respuesta ahí y califica sin mostrarla en el tablero.
       assistant: admin ? assistantOpen(state) : undefined,
+      timerSeconds: state.timerSeconds ?? 30,
+      // Reacciones recientes de los participantes (flotan en la pantalla del Tablero).
+      reactions: (state.reactions ?? []).slice(-12),
       // Sorteo de equipos en curso: solo se ven los nombres que ya salieron de la tómbola.
       sorteo: state.sorteo && {
         total: state.sorteo.plan.length,
@@ -130,6 +135,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         a: admin || current.status === 'done' || current.shown ? clue.a : undefined,
         shown: !!current.shown,
         status: current.status,
+        // Cuenta regresiva en marcha: milisegundos que faltan (los relojes de cada pantalla no tienen que coincidir).
+        timer: current.timerEnd ? { left: Math.max(0, current.timerEnd - Date.now()) } : undefined,
         buzz: current.buzz,
         locked: current.locked,
         result: current.result, // sin resultado = solo se mostró la respuesta; null = todos fallaron
@@ -252,6 +259,27 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           if (!state.members[nameKey(person.name)]) throw new AppError(403, 'No estás asignado a esta partida.');
           if (!body.team) throw new AppError(400, 'Elige un equipo.');
           assign(state, person.name, String(body.team));
+          return view(state, meta);
+        },
+        meta.record,
+      );
+    },
+
+    // Una reacción de un participante (👍 🎉 😡 👽 ❤️): flota unos segundos en la pantalla. Máximo una por segundo y persona.
+    '/api/jeopardy/react': async (store, body) => {
+      if (!REACTIONS.includes(body.kind)) throw new AppError(400, 'Esa reacción no existe.');
+      const person = await asPerson(store, body);
+      const meta = await partida(store, body);
+      return transaction(
+        store,
+        (state) => {
+          const member = state.members[nameKey(person.name)];
+          if (!member) throw new AppError(409, 'No estás en esta partida.');
+          const now = Date.now();
+          if (now - (member.reactedAt ?? 0) < 1000) throw new AppError(429, 'Más despacio.');
+          member.reactedAt = now;
+          state.reactSeq = (state.reactSeq ?? 0) + 1;
+          state.reactions = [...(state.reactions ?? []), { id: state.reactSeq, kind: body.kind, name: person.name }].slice(-12);
           return view(state, meta);
         },
         meta.record,
@@ -616,6 +644,22 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       }),
 
     // Nadie supo: se muestra la respuesta.
+    // Duración de la cuenta regresiva: solo 10, 20, 30 segundos o 1 minuto.
+    '/api/admin/jeopardy/timer-set': (store, body) => {
+      if (!TIMER_OPTIONS.includes(body.seconds)) throw new AppError(400, 'Elige 10, 20, 30 o 60 segundos.');
+      return admin(store, body, (state) => {
+        state.timerSeconds = body.seconds;
+      });
+    },
+
+    // Arranca la cuenta regresiva de la pregunta abierta, con la duración elegida.
+    '/api/admin/jeopardy/timer-start': (store, body) =>
+      admin(store, body, (state) => {
+        const cur = state.current;
+        if (!cur || cur.status === 'done') throw new AppError(409, 'No hay una pregunta en juego.');
+        cur.timerEnd = Date.now() + (state.timerSeconds ?? 30) * 1000;
+      }),
+
     '/api/admin/jeopardy/reveal': (store, body) =>
       admin(store, body, (state) => {
         const cur = state.current;
