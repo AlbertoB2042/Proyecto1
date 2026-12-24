@@ -7,7 +7,7 @@ export const SAMPLE_BOARD = {
   penalty: false,
   categories: [
     {
-      name: 'Nuestra familia (edítame)',
+      name: 'Nuestra familia',
       clues: [
         clue('EJEMPLO: ¿En qué ciudad nació la abuela?', 'Cambia esta pregunta en el editor'),
         clue('EJEMPLO: ¿Cómo le decían de niño al tío más bromista?', 'Cambia esta pregunta en el editor'),
