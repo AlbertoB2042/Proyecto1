@@ -612,6 +612,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         if (state.current) throw new AppError(409, 'Cierra la pregunta actual primero.');
         if (state.used[cellKey(c, r)]) throw new AppError(409, 'Esa pregunta ya salió.');
         if (!state.teams.length) throw new AppError(409, 'Crea al menos un equipo.');
+        if (!state.turno?.order) throw new AppError(409, 'Primero define el orden de turnos.');
         state.used[cellKey(c, r)] = true;
         state.current = { c, r, status: 'reading', buzz: null, locked: [] };
       }),
@@ -621,6 +622,9 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         const cur = playing(state, 'reading');
         cur.status = 'open';
         delete cur.timerEnd;
+        // El equipo del turno ya falló: no puede ganarle el timbre a los demás.
+        const { order, i } = state.turno;
+        cur.locked.push(order[i % order.length]);
       }),
 
     // El Asistente (pantalla privada del organizador) avisa que sigue abierto.

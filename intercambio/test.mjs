@@ -22,7 +22,7 @@ function setup() {
     return { status: out.statusCode, ...JSON.parse(out.body) };
   };
   const admin = (path, data) => call(`admin/${path}`, { key: 'clave-secreta', ...data });
-  return { call, admin, handle, raw: () => records.intercambio?.json ?? JSON.stringify(emptyState()) };
+  return { store, call, admin, handle, raw: () => records.intercambio?.json ?? JSON.stringify(emptyState()) };
 }
 
 const names = ['Ana', 'Beto', 'Carla', 'José Luis'];
@@ -183,7 +183,15 @@ test('entradas inválidas y rutas raras', async () => {
 // ---------- Jeopardy ----------
 
 // Dos personas ya asignadas a la partida 1 con equipo (Ana en Rojos, Beto en Azules) y Carla registrada sin partida.
-async function jeopardySetup() {
+// El juego no empieza sin orden de turnos. Aquí se deja fijo (el dado se prueba en su propio test): primero Verdes,
+// luego Rojos y Azules. Verdes es el equipo del turno; Ana (Rojos) y Beto (Azules) son quienes le ganan el timbre.
+async function fixTurns(store, order) {
+  const { state, version } = await store.load('partida-1');
+  state.turno = { reps: {}, rolling: [], rolls: {}, last: {}, order, i: 0 };
+  assert.ok(await store.save(state, version, 'partida-1'));
+}
+
+async function jeopardySetup({ turns = false } = {}) {
   const ctx = setup();
   for (const name of ['Ana', 'Beto', 'Carla']) await ctx.call('register', { name, pin: '1234' });
   const j = (path, data) => ctx.admin(`jeopardy/${path}`, { p: '1', ...data });
@@ -193,13 +201,22 @@ async function jeopardySetup() {
   const [rojos, azules] = (await play('state', {})).teams;
   await j('assign', { name: 'Ana', team: rojos.id });
   await j('assign', { name: 'Beto', team: azules.id });
+  let verdes = null;
+  if (turns) {
+    await j('team-add', { name: 'Verdes' });
+    verdes = (await play('state', {})).teams[2];
+    await ctx.call('register', { name: 'Dani', pin: '1234' });
+    await j('assign', { name: 'Dani', in: true, team: verdes.id });
+    await fixTurns(ctx.store, [verdes.id, rojos.id, azules.id]);
+  }
   const join = (name, team) => play('join', { name, pin: '1234', team });
   const buzz = (name) => play('buzz', { name, pin: '1234' });
-  return { ...ctx, j, play, rojos, azules, join, buzz, state: () => play('state', {}) };
+  const turnos = (order) => fixTurns(ctx.store, order);
+  return { ...ctx, j, play, rojos, azules, verdes, join, buzz, turnos, state: () => play('state', {}) };
 }
 
 test('jeopardy: una pregunta correcta suma al equipo y las respuestas no se filtran antes', async () => {
-  const { j, buzz, rojos, state } = await jeopardySetup();
+  const { j, buzz, rojos, state } = await jeopardySetup({ turns: true });
   const picked = await j('pick', { c: 1, r: 2 });
   assert.equal(picked.current.status, 'reading');
   assert.equal(picked.current.value, 300);
@@ -226,7 +243,7 @@ test('jeopardy: una pregunta correcta suma al equipo y las respuestas no se filt
 });
 
 test('jeopardy: fallar resta si hay penalización y termina la pregunta', async () => {
-  const { j, buzz, rojos, state } = await jeopardySetup();
+  const { j, buzz, rojos, state } = await jeopardySetup({ turns: true });
   const board = (await j('state')).board;
   await j('save-board', { board: { ...board, penalty: true } });
   await j('pick', { c: 0, r: 0 });
@@ -242,7 +259,7 @@ test('jeopardy: fallar resta si hay penalización y termina la pregunta', async 
 });
 
 test('jeopardy: equipos, ajustes de puntos y reinicio', async () => {
-  const { j, play, rojos, join, state } = await jeopardySetup();
+  const { j, play, rojos, azules, join, turnos, state } = await jeopardySetup();
   assert.equal((await join('Carla', rojos.id)).status, 403, 'quien no está asignado a la partida no puede entrar');
   await j('assign', { name: 'carla' });
   assert.equal((await join('Carla', 'nope')).status, 404);
@@ -251,6 +268,7 @@ test('jeopardy: equipos, ajustes de puntos y reinicio', async () => {
   assert.equal((await j('assign', { name: 'carla', team: rojos.id })).players.length, 3);
   assert.equal((await j('score', { team: rojos.id, delta: 50 })).teams[0].score, 50);
   assert.equal((await j('score', { team: rojos.id, delta: 1.5 })).status, 400);
+  await turnos([rojos.id, azules.id]);
   await j('pick', { c: 0, r: 0 });
   assert.equal((await join('Ana', rojos.id)).status, 409, 'no se cambia de equipo a media pregunta');
   assert.equal((await j('pick', { c: 0, r: 1 })).status, 409);
@@ -341,7 +359,8 @@ test('jeopardy: varias partidas, cada una con su organizador, equipos y jugadore
 });
 
 test('jeopardy: organizadores con su cuenta, y agregar o quitar miembros', async () => {
-  const { j, admin, call, rojos } = await jeopardySetup();
+  const { j, admin, call, rojos, azules, turnos } = await jeopardySetup();
+  await turnos([rojos.id, azules.id]);
   const org = { name: 'Carla', pin: '1234' };
   const asOrg = (path, data) => call(`admin/jeopardy/${path}`, { organizer: org, p: '1', ...data });
 
@@ -419,7 +438,7 @@ test('jeopardy: repartir al azar parejo por grupos, sin tocar a quien no tiene g
 });
 
 test('jeopardy: una pregunta puede llevar foto y los jugadores la ven al abrirla', async () => {
-  const { j, state, play } = await jeopardySetup();
+  const { j, state, play } = await jeopardySetup({ turns: true });
   const board = (await j('state', {})).board;
   const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
   board.categories[0].clues[0].img = jpeg;
@@ -446,7 +465,7 @@ test('jeopardy: registrar a alguien con nombre parecido no se lleva el lugar de 
 });
 
 test('jeopardy: con la respuesta revelada se marca acertó o falló y los puntos se aplican solos', async () => {
-  const { j, rojos, azules, state } = await jeopardySetup();
+  const { j, rojos, azules, state } = await jeopardySetup({ turns: true });
   await j('pick', { c: 1, r: 1 }); // 200 puntos
   assert.equal((await j('award', { team: rojos.id, correct: true })).status, 409, 'antes de revelar no se puede');
   await j('reveal', {});
@@ -463,7 +482,7 @@ test('jeopardy: con la respuesta revelada se marca acertó o falló y los puntos
 });
 
 test('jeopardy: con el Asistente abierto se califica sin mostrar la respuesta y se puede robar puntos', async () => {
-  const { j, play, buzz, rojos, azules, state } = await jeopardySetup();
+  const { j, play, buzz, rojos, azules, verdes, state } = await jeopardySetup({ turns: true });
   assert.equal((await j('state', {})).assistant, false, 'sin Asistente');
   assert.equal((await state()).assistant, undefined, 'los jugadores no ven este dato');
   await j('pick', { c: 1, r: 1 }); // 200 puntos
@@ -474,7 +493,7 @@ test('jeopardy: con el Asistente abierto se califica sin mostrar la respuesta y 
   // falló: robo de puntos, y la respuesta sigue oculta en pantalla
   const steal = await j('judge', { correct: false, steal: true });
   assert.equal(steal.current.status, 'open');
-  assert.deepEqual(steal.current.locked, [rojos.id]);
+  assert.deepEqual(steal.current.locked, [verdes.id, rojos.id], 'el equipo del turno y el que falló');
   assert.equal((await state()).current.a, undefined);
   assert.equal((await buzz('Ana')).status, 409, 'su equipo ya no puede');
   await buzz('Beto');
@@ -486,7 +505,7 @@ test('jeopardy: con el Asistente abierto se califica sin mostrar la respuesta y 
 });
 
 test('jeopardy: si todos fallan robando, la pregunta termina sin puntos', async () => {
-  const { j, buzz, state } = await jeopardySetup();
+  const { j, buzz, state } = await jeopardySetup({ turns: true });
   await j('assistant-ping', {});
   await j('pick', { c: 0, r: 0 });
   await j('open');
@@ -499,7 +518,7 @@ test('jeopardy: si todos fallan robando, la pregunta termina sin puntos', async 
 });
 
 test('jeopardy: tras mostrar la respuesta, fallar termina la pregunta (sin robo)', async () => {
-  const { j, buzz, rojos } = await jeopardySetup();
+  const { j, buzz, rojos } = await jeopardySetup({ turns: true });
   await j('assistant-ping', {});
   await j('pick', { c: 0, r: 0 });
   await j('open');
@@ -604,7 +623,7 @@ test('jeopardy: reacciones de los participantes, con límite de una por segundo'
 });
 
 test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', async () => {
-  const { j, state } = await jeopardySetup();
+  const { j, state } = await jeopardySetup({ turns: true });
   assert.equal((await j('timer-set', { seconds: 45 })).status, 400, 'solo 10, 20, 30 o 60');
   assert.equal((await j('timer-start', {})).status, 409, 'sin pregunta no hay cuenta');
   assert.equal((await j('timer-set', { seconds: 10 })).timerSeconds, 10);
@@ -623,7 +642,8 @@ test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', asyn
 });
 
 test('jeopardy: orden de turnos con dados, empates se repiten y el turno pasa al cerrar una pregunta', async () => {
-  const { j, play, rojos, azules, state } = await jeopardySetup();
+  const { j, play, rojos, azules, state } = await jeopardySetup({ turns: false });
+  assert.equal((await j('pick', { c: 0, r: 0 })).status, 409, 'no se juega sin orden de turnos');
   assert.equal((await j('turn-start', {})).status, 409, 'faltan representantes');
   assert.equal((await j('turn-rep', { team: rojos.id, name: 'Beto' })).status, 409, 'Beto es del otro equipo');
   assert.equal((await j('turn-rep', { team: rojos.id, name: 'Ana' })).turno.reps[rojos.id], 'Ana');
@@ -655,7 +675,12 @@ test('jeopardy: orden de turnos con dados, empates se repiten y el turno pasa al
   await j('close', {});
   assert.equal((await state()).turno.now, first, 'cancelar una pregunta que apenas se leía no pasa el turno');
   await j('pick', { c: 0, r: 0 });
-  await j('open', {});
+  const opened = await j('open', {});
+  assert.deepEqual(opened.current.locked, [first], 'al abrir el timbre el equipo del turno queda bloqueado');
+  const own = first === rojos.id ? 'Ana' : 'Beto';
+  const other = first === rojos.id ? 'Beto' : 'Ana';
+  assert.equal((await play('buzz', { name: own, pin: '1234' })).status, 409, 'el equipo del turno no puede ganar el timbre');
+  assert.equal((await play('buzz', { name: other, pin: '1234' })).status, 200, 'el otro equipo sí');
   await j('close', {});
   assert.equal((await state()).turno.now, second, 'jugar una pregunta pasa el turno');
   assert.equal((await j('turn-reset', {})).turno.order, null);
