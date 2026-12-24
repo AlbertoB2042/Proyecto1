@@ -206,15 +206,16 @@
   /* Pantalla de resultados: podio con los equipos en los pilares y confeti cayendo. */
   .results h2 { margin:0 0 4px; font-size:clamp(1.4rem, 4vw, 2.4rem); }
   .results .winner { margin:0 0 14px; text-align:center; font-weight:600; font-size:clamp(1rem, 2.6vw, 1.5rem); }
-  .podium { display:flex; align-items:flex-end; justify-content:center; gap:10px; height:clamp(260px, 52vh, 460px); }
+  .podium { display:flex; align-items:flex-end; justify-content:center; gap:10px; height:clamp(300px, 58vh, 500px); }
   .pillar { flex:1 1 0; max-width:240px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 8px; border-radius:14px 14px 0 0; text-align:center; color:#1e293b; box-shadow:0 6px 16px rgba(0,0,0,.18); }
   .pillar.rise { animation:rise .9s ease-out both; transform-origin:bottom; }
   .pillar .medal { font-size:clamp(2rem, 6vw, 3.6rem); line-height:1; }
   .pillar .tname { font-weight:700; font-size:clamp(1rem, 2.8vw, 1.9rem); overflow-wrap:anywhere; }
   .pillar .tpts { font-weight:700; font-size:clamp(.9rem, 2.2vw, 1.4rem); opacity:.85; }
   .pillar.p1 { height:100%; background:linear-gradient(#fde68a, #f59e0b); }
-  .pillar.p2 { height:72%; background:linear-gradient(#e5e7eb, #94a3b8); }
-  .pillar.p3 { height:52%; background:linear-gradient(#fdba74, #c2763a); }
+  .pillar.p2 { height:80%; background:linear-gradient(#e5e7eb, #94a3b8); }
+  .pillar.p3 { height:66%; background:linear-gradient(#fdba74, #c2763a); }
+  .pillar .tmembers { margin:4px 0 0; font-weight:600; font-size:clamp(.75rem, 1.7vw, 1.15rem); line-height:1.35; overflow-wrap:anywhere; }
   .rest { margin:12px 0 0; text-align:center; }
   @keyframes rise { from { transform:scaleY(.05); opacity:0; } to { transform:scaleY(1); opacity:1; } }
   .confetti { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:30; }
@@ -958,7 +959,9 @@
       return el('div', { className: `pillar p${n}${podiumSeen ? '' : ' rise'}` },
         el('div', { className: 'medal', textContent: medal[n] }),
         el('div', { className: 'tname', textContent: t.name }),
-        el('div', { className: 'tpts', textContent: `${t.score} pts` }));
+        el('div', { className: 'tpts', textContent: `${t.score} pts` }),
+        // Quienes jugaron en ese equipo, en el pilar.
+        el('div', { className: 'tmembers', textContent: data.players.filter((x) => x.team === t.id).map((x) => x.name).join(' · ') }));
     });
     podiumSeen = true;
     const rest = sorted.slice(3);
