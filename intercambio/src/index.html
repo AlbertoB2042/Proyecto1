@@ -266,6 +266,7 @@
   }
 
   function logout() {
+    setAssistant(false);
     session = adminKey = panel = null;
     showHome();
   }
@@ -660,17 +661,22 @@
     clearInterval(timer);
     timer = tickNow = null;
   }
+  // Ser Asistente es de la sesión, no de una pantalla: se activa al entrar como Asistente y dura hasta que se vuelva a elegir
+  // en la pantalla de elección, o se salga. Mientras tanto avisa cada 2 s al servidor (que lo da por conectado 6 s tras el último
+  // aviso), así que aunque este mismo celular mire el Tablero o los equipos, el Tablero sigue como "con Asistente".
   let assistantOn = false;
-  const assistantOff = () => {
-    if (!assistantOn) return;
-    assistantOn = false;
-    api('admin/jeopardy/assistant-ping', { ...hostAuth(), off: true }).catch(() => {});
-  };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) assistantOff(); else if (document.querySelector('.phone.assistant')) assistantOn = true; });
-  addEventListener('pagehide', assistantOff);
+  const pingAssistant = (off) => api('admin/jeopardy/assistant-ping', { ...hostAuth(), ...(off ? { off: true } : {}) }).catch(() => {});
+  function setAssistant(on) {
+    if (on === assistantOn) return;
+    assistantOn = on;
+    pingAssistant(!on);
+  }
+  setInterval(() => {
+    if (assistantOn && !document.hidden && panel === 'game' && session) pingAssistant(false);
+  }, 2000);
+  addEventListener('pagehide', () => { if (assistantOn) pingAssistant(true); });
 
   function leave() {
-    assistantOff();
     view.className = '';
     stopPoll();
   }
@@ -933,14 +939,23 @@
         parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
+      // Tocar fuera de la ventana la cierra (cancela la pregunta si aún se leía, o la cierra si ya terminó). Solo en esos dos
+      // momentos, para que un toque accidental no corte una pregunta con el timbre abierto o con alguien contestando.
+      if (!data.assistant && (cur.status === 'reading' || cur.status === 'done')) {
+        modal.onclick = (e) => { if (e.target === modal) act('close')({ target: modal }); };
+      }
     } else {
     }
-    root.replaceChildren(gameLayout(card(boardNode(data, (c, r, e) => act('pick', { c, r })(e))), nodes), ...(modal ? [modal] : []));
+    root.replaceChildren(gameLayout(card(boardNode(data, (c, r, e) => (assistantOn
+      // Si este mismo celular es el Asistente, al elegir una casilla pasa solo a la pestaña Asistente, donde están los controles.
+      ? run(e.target, async () => { await api('admin/jeopardy/pick', { ...hostAuth(), c, r }); showAssistant(); })
+      : act('pick', { c, r })(e)))), nodes), ...(modal ? [modal] : []));
   }
 
   // --- Asistente: pantalla privada del organizador (en su celular). Muestra la respuesta y califica; el tablero no la enseña ---
   function showAssistant() {
     if (panel !== 'game') return session ? goJeopardy() : goOrganizador();
+    setAssistant(true);
     run(null, async () => { await ensurePartidas(); drawAssistant(); });
   }
 
@@ -950,13 +965,7 @@
     track({ r: 'assistant' });
     const content = el('div');
     shell('asistente').replaceChildren(el('h2', {}, 'Asistente: ', partidaPicker(showAssistant)), content);
-    // Avisa en cada vuelta (cada 2 s) que el Asistente sigue abierto. Si se sale o la pantalla se oculta deja de avisar
-    // (y al salir avisa que se cerró), así que a los pocos segundos el Tablero vuelve a calificar solo.
-    assistantOn = true;
-    startPoll(async () => {
-      await api('admin/jeopardy/assistant-ping', hostAuth()).catch(() => {});
-      return api('admin/jeopardy/state', hostAuth());
-    }, (data, push) => renderAssistant(content, data, push));
+    startPoll(() => api('admin/jeopardy/state', hostAuth()), (data, push) => renderAssistant(content, data, push));
   }
 
   function renderAssistant(root, data, push) {
@@ -1003,6 +1012,7 @@
   // Al entrar, el organizador de la partida elige qué pantalla va a usar.
   function showChoice() {
     if (panel !== 'game') return session ? goJeopardy() : goOrganizador();
+    setAssistant(false);
     leave();
     setMenu('jeopardy');
     track({ r: 'choice' });
