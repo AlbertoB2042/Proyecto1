@@ -886,7 +886,7 @@
       const list = el('span', { className: 'note' });
       if (!names.length) list.append('sin jugadores');
       names.forEach((name, i) => {
-        const chip = el('span', { className: 'nm' + (data.turno?.reps?.[team.id] === name ? ' rep' : '') + (canPick ? ' pick' : '') }, name);
+        const chip = el('span', { className: 'nm' + (!data.turno?.order && data.turno?.reps?.[team.id] === name ? ' rep' : '') /* el dorado solo marca la elección para los dados */ + (canPick ? ' pick' : '') }, name);
         if (canPick) chip.onclick = () => onName(team, name, chip);
         list.append(chip, i < names.length - 1 ? ', ' : '');
       });
@@ -900,7 +900,7 @@
   }
 
   // Quién tiene el turno, o cómo va el orden de turnos con los dados. Con `act` (organizador) trae los botones.
-  function turnCard(data, act) {
+  function turnCard(data, act, beforePlay = false) {
     const t = data.turno;
     if (data.teams.length < 2) return null;
     const teamName = (id) => data.teams.find((x) => x.id === id)?.name ?? '';
@@ -910,7 +910,8 @@
         el('p', { className: 'center note', textContent: 'Turno de' }),
         el('div', { className: 'turn-now', textContent: teamName(t.now) }),
         el('p', { className: 'center note', textContent: t.order.map((id, i) => `${i + 1}° ${teamName(id)} ${face(t.last?.[id])}`).join('  ·  ') }),
-        act ? el('div', { className: 'row' }, button('⏭ Pasar turno', act('turn-next'), 'soft small'), button('🎲 Repetir dados', act('turn-reset'), 'soft small')) : null,
+        // Antes de empezar solo se puede repetir el sorteo de dados; ya jugando solo se puede pasar el turno.
+        act ? el('div', { className: 'row' }, beforePlay ? button('🎲 Repetir dados', act('turn-reset'), 'soft small') : button('⏭ Pasar turno', act('turn-next'), 'soft small')) : null,
       );
     }
     if (t?.rolling?.length) {
@@ -1253,7 +1254,7 @@
         el('p', { className: 'center big', textContent: finished ? (data.turno?.order ? '¡Todo listo!' : '¡Equipos listos!') : `Faltan ${sorteo.total - sorteo.shown}` }),
         el('div', { className: 'center' }, next)),
       el('div', { className: 'sorteo-teams' }, ...columns),
-      ...(finished ? [turnCard(data, act)] : []),
+      ...(finished ? [turnCard(data, act, true)] : []),
       ...(overlay ? [overlay] : []));
   }
 
