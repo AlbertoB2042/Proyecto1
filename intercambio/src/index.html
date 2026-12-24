@@ -96,6 +96,13 @@
     header.open #menu { display:flex; }
     #menu button { padding:12px 18px; font-size:1rem; text-align:left; }
   }
+  .nm.pick { cursor:pointer; }
+  .nm.pick:hover { text-decoration:underline; }
+  .nm.rep { outline:2px solid #f5b301; outline-offset:1px; border-radius:6px; padding:0 3px; background:#fff8e1; color:var(--text); font-weight:600; }
+  .turn-now { text-align:center; font-size:clamp(1.5rem, 2.6vw, 2.4rem); font-weight:700; color:var(--accent); line-height:1.2; }
+  .die { width:130px; height:130px; margin:8px auto; display:grid; place-items:center; font-size:4.5rem; font-weight:700; line-height:1; color:var(--accent); background:#fff; border:4px solid var(--violet); border-radius:24px; box-shadow:0 8px 24px rgba(94,21,122,.25); }
+  .die.roll { animation:tumble .3s linear infinite; }
+  @keyframes tumble { to { transform:rotate(360deg); } }
   #timer-pill { display:none; }
   body.host #timer-pill, body.assist #timer-pill { display:block; position:fixed; bottom:10px; right:250px; z-index:20; padding:6px 12px; font-size:.85rem; font-weight:600; opacity:.55; border-radius:999px; width:auto; background:var(--card); border:1px solid var(--line); }
   body.assist #timer-pill { right:12px; }
@@ -121,6 +128,8 @@
   .team-head h3 { cursor:pointer; }
   .sorteo-team h3 { margin:0; text-align:center; color:var(--accent); font-size:clamp(1.1rem, 2vw, 1.8rem); }
   .sorteo-team li { padding:6px 0; font-size:clamp(1rem, 1.6vw, 1.5rem); font-weight:600; }
+  .sorteo-team li.pick { cursor:pointer; }
+  .sorteo-team li.rep { outline:2px solid #f5b301; outline-offset:-2px; border-radius:8px; background:#fff8e1; padding-left:8px; }
   .sorteo-team li.fresh { color:var(--accent); animation:pop .6s ease-out; }
   @keyframes pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
   .draw-pop { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:rgba(30,20,50,.55); pointer-events:none; }
@@ -868,17 +877,61 @@
     return grid;
   }
 
-  function scoreboard(data, mine, extra) {
+  // `onName(team, name, node)` (solo el organizador, antes de los dados) deja elegir con un toque a quien representa al equipo.
+  function scoreboard(data, mine, extra, onName) {
     if (!data.teams.length) return card(el('p', { className: 'center note', textContent: 'Todavía no hay equipos.' }));
+    const canPick = onName && !data.turno?.slots && !data.turno?.order;
     return el('div', { className: 'scores' }, ...data.teams.map((team) => {
-      const members = data.players.filter((p) => p.team === team.id).map((p) => p.name).join(', ');
+      const names = data.players.filter((p) => p.team === team.id).map((p) => p.name);
+      const list = el('span', { className: 'note' });
+      if (!names.length) list.append('sin jugadores');
+      names.forEach((name, i) => {
+        const chip = el('span', { className: 'nm' + (data.turno?.reps?.[team.id] === name ? ' rep' : '') + (canPick ? ' pick' : '') }, name);
+        if (canPick) chip.onclick = () => onName(team, name, chip);
+        list.append(chip, i < names.length - 1 ? ', ' : '');
+      });
       return el('div', { className: 'team' + (team.id === mine ? ' mine' : '') + (data.current?.buzz?.team === team.id ? ' turn' : '') },
         el('strong', { textContent: team.name }),
         el('span', { className: 'pts', textContent: String(team.score) }),
-        el('span', { className: 'note', textContent: members || 'sin jugadores' }),
+        list,
         extra?.(team),
       );
     }));
+  }
+
+  // Quién tiene el turno, o cómo va el orden de turnos con los dados. Con `act` (organizador) trae los botones.
+  function turnCard(data, act) {
+    const t = data.turno;
+    if (data.teams.length < 2) return null;
+    const teamName = (id) => data.teams.find((x) => x.id === id)?.name ?? '';
+    const face = (n) => (n ? `🎲${n}` : '');
+    if (t?.order) {
+      return card(
+        el('p', { className: 'center note', textContent: 'Turno de' }),
+        el('div', { className: 'turn-now', textContent: teamName(t.now) }),
+        el('p', { className: 'center note', textContent: t.order.map((id, i) => `${i + 1}° ${teamName(id)} ${face(t.last?.[id])}`).join('  ·  ') }),
+        act ? el('div', { className: 'row' }, button('⏭ Pasar turno', act('turn-next'), 'soft small'), button('🎲 Repetir dados', act('turn-reset'), 'soft small')) : null,
+      );
+    }
+    if (t?.rolling?.length) {
+      return card(
+        el('p', { className: 'center note', textContent: '🎲 Dados para el orden de turnos' }),
+        el('ul', {}, ...data.teams.map((team) => {
+          const rolled = t.rolls?.[team.id];
+          const again = t.rolling.includes(team.id) && rolled === undefined && t.last?.[team.id] !== undefined;
+          const text = rolled !== undefined ? face(rolled) : again ? `${face(t.last[team.id])} empate: vuelve a tirar` : t.rolling.includes(team.id) ? '… esperando' : face(t.last?.[team.id]);
+          return el('li', {}, el('strong', { textContent: `${team.name} (${t.reps?.[team.id] ?? ''})` }), el('span', { textContent: text }));
+        })),
+      );
+    }
+    if (!act) return null;
+    const chosen = data.teams.filter((x) => t?.reps?.[x.id]).length;
+    const start = button('🎲 Tirar dados', act('turn-start'));
+    start.disabled = chosen < data.teams.length;
+    return card(
+      el('p', { className: 'center note', textContent: `Turnos · ${chosen}/${data.teams.length} elegidos` }),
+      el('div', { className: 'center' }, start),
+    );
   }
 
   // «Irma (Rojos)», o solo «Rojos» cuando el organizador eligió el equipo sin que nadie tocara el timbre.
@@ -935,12 +988,7 @@
     track({ r: 'game', p, ...(screen ? { s: 1 } : {}) });
     const content = el('div');
     const hostSlot = el('span');
-    view.replaceChildren(content, el('div', { className: 'center' },
-      button(screen ? 'Vista de jugador' : 'Ver tablero en pantalla', () => { say(); showGame(p, !screen); }, 'link'),
-      button('Otras partidas', () => { say(); showPartidas(); }, 'link'),
-      button('Inicio', () => { say(); showHome(); }, 'link'),
-      hostSlot,
-    ));
+    view.replaceChildren(content, el('div', { className: 'center' }, hostSlot));
     offerPanel(hostSlot);
     startPoll(() => api('jeopardy/state', { p }), (data, push) => renderPlayer(content, data, push, screen));
   }
@@ -963,14 +1011,32 @@
         cur.status === 'done' || cur.shown ? el('p', { className: 'center big answer', textContent: `Respuesta: ${cur.a}` }) : null,
         cur.status === 'done' && resultText(data, cur) ? el('p', { className: 'center big result', textContent: resultText(data, cur) }) : null,
       ] : [];
-      const nodes = [title, scoreboard(data, null)];
+      const nodes = [title, scoreboard(data, null), turnCard(data)];
       if (!screen) nodes.push(card(el('p', { className: 'note center', textContent: !session ? 'Estás viendo el tablero. Entra con tu cuenta para jugar.' : 'No estás asignado a esta partida. Pídele al organizador que te agregue.' })));
       root.replaceChildren(gameLayout(card(boardNode(data)), nodes), ...(cur ? [popup(...parts)] : []));
       return;
     }
 
     // Celular del jugador: marcador, equipo y timbre.
-    const nodes = [title, scoreboard(data, me.team)];
+    const nodes = [title, scoreboard(data, me.team), turnCard(data)];
+    // Quien representa a su equipo en los dados ve el botón para lanzar.
+    const dice = data.turno;
+    if (me.team && dice?.rolling?.includes(me.team) && dice.reps?.[me.team] === me.name) {
+      const mineRoll = dice.rolls?.[me.team];
+      const again = mineRoll === undefined && dice.last?.[me.team] !== undefined;
+      const face = el('div', { className: 'die', textContent: String(mineRoll ?? dice.last?.[me.team] ?? '🎲') });
+      const throwDie = button('🎲 Lanzar dado', (e) => run(e.target, async () => {
+        face.classList.add('roll');
+        const spin = setInterval(() => { face.textContent = String(1 + Math.floor(Math.random() * 6)); }, 80);
+        try { const [next] = await Promise.all([api('jeopardy/turn-roll', { ...session, p: data.id }), new Promise((r) => setTimeout(r, 1000))]); push(next); }
+        finally { clearInterval(spin); face.classList.remove('roll'); }
+      }), 'buzz');
+      nodes.push(card(
+        el('h2', { className: 'center', textContent: again ? '¡Empate! Vuelve a tirar' : 'Tu equipo te eligió' }),
+        face,
+        mineRoll === undefined ? throwDie : el('p', { className: 'center big', textContent: `Sacaste ${mineRoll}. Espera a los demás.` }),
+      ));
+    }
     if (!me.team) {
       nodes.push(card(
         el('h2', { textContent: 'Elige tu equipo' }),
@@ -1059,7 +1125,8 @@
       scoreboard(data, null, (team) => el('span', { className: 'adjust' },
         button(`−${data.step}`, act('score', { team: team.id, delta: -data.step }), 'soft small'),
         button(`+${data.step}`, act('score', { team: team.id, delta: data.step }), 'soft small'),
-      )),
+      ), (team, name, node) => act('turn-rep', { team: team.id, name })({ target: node })),
+      turnCard(data, act),
     ];
     if (data.sorteo || !data.teams.length) return renderSorteo(root, data, act);
     let modal = null;
@@ -1159,14 +1226,23 @@
       head.append(el('h3', { textContent: team.name, title: 'Toca para cambiar el nombre', onclick: rename }), button('✎', rename, 'soft small'));
       return el('div', { className: 'sorteo-team' },
       head,
-      el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id).map((x) => el('li', { className: x === last ? 'fresh' : '', textContent: x.name }))));
+      el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id).map((x) => {
+        const isRep = data.turno?.reps?.[team.id] === x.name;
+        const pickable = finished && !data.turno?.slots && !data.turno?.order;
+        const item = el('li', { className: (x === last && !finished ? 'fresh' : '') + (isRep ? ' rep' : '') + (pickable ? ' pick' : ''), textContent: x.name });
+        if (pickable) item.onclick = () => act('turn-rep', { team: team.id, name: x.name })({ target: item });
+        return item;
+      })));
     });
     // Una bolita por cada persona que todavía no ha salido.
     const left = sorteo.total - sorteo.shown;
     const balls = Array.from({ length: left }, (_, i) => el('span', { className: 'ball', style: `--a:${(360 / left) * i}deg; --c:${i % 4}` }));
     const lock = announcing ? drawLock - Date.now() : 0;
     const next = button(finished ? '¡A jugar!' : '🎱 Sacar nombre', (e) => act(finished ? 'sorteo-end' : 'sorteo-next')(e));
-    if (lock > 0) { next.disabled = true; setTimeout(() => { next.disabled = false; }, lock); }
+    // Ya con todos los nombres, falta el orden de turnos (un dado por equipo) antes de ver el tablero.
+    const waitingTurns = finished && !data.turno?.order;
+    if (waitingTurns) next.disabled = true;
+    if (lock > 0) { next.disabled = true; setTimeout(() => { next.disabled = waitingTurns; }, lock); }
     const overlay = announcing ? el('div', { className: 'draw-pop', id: 'draw-pop' },
       el('div', { className: 'draw-ball' }, el('strong', { textContent: last.name }), el('span', { textContent: `→ ${teamName(last.team)}` }))) : null;
     if (overlay) setTimeout(() => document.getElementById('draw-pop')?.remove(), lock);
@@ -1174,9 +1250,10 @@
       el('h2', { className: 'center', textContent: 'Sorteo de equipos' }),
       el('div', { className: 'tombola-box' },
         el('div', { className: 'tombola' }, el('div', { className: 'drum' }, ...balls)),
-        el('p', { className: 'center big', textContent: finished ? '¡Equipos listos!' : `Faltan ${sorteo.total - sorteo.shown}` }),
+        el('p', { className: 'center big', textContent: finished ? (data.turno?.order ? '¡Todo listo!' : '¡Equipos listos!') : `Faltan ${sorteo.total - sorteo.shown}` }),
         el('div', { className: 'center' }, next)),
       el('div', { className: 'sorteo-teams' }, ...columns),
+      ...(finished ? [turnCard(data, act)] : []),
       ...(overlay ? [overlay] : []));
   }
 
@@ -1210,10 +1287,10 @@
         el('h3', { className: 'center', textContent: 'Sorteo de equipos' }),
         el('p', { className: 'center big', textContent: finished ? '¡Equipos listos!' : `Faltan ${sorteo.total - sorteo.shown}` }),
         last ? el('p', { className: 'center note', textContent: `Último: ${last.name} → ${data.teams.find((t) => t.id === last.team)?.name ?? ''}` }) : null,
-        row(button(finished ? '¡A jugar!' : '🎱 Sacar nombre', act(finished ? 'sorteo-end' : 'sorteo-next'))))));
+        row(Object.assign(button(finished ? '¡A jugar!' : '🎱 Sacar nombre', act(finished ? 'sorteo-end' : 'sorteo-next')), { disabled: finished && !data.turno?.order }))), finished ? turnCard(data) : null));
       return;
     }
-    const nodes = [scoreboard(data, null)];
+    const nodes = [scoreboard(data, null), turnCard(data)];
     if (!cur) {
       // Sin pregunta abierta, el Asistente también elige la casilla: se maneja todo desde el celular, sin depender del Tablero.
       nodes.push(card(boardNode(data, (c, r, e) => act('pick', { c, r })(e))));

@@ -117,6 +117,15 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       // ¿Hay un Asistente abierto? Con uno abierto, el organizador ve la respuesta ahí y califica sin mostrarla en el tablero.
       assistant: admin ? assistantOpen(state) : undefined,
       timerSeconds: state.timerSeconds ?? 30,
+      // Turnos: quién representa a cada equipo en los dados, cómo van los dados y, ya definido, el orden de los equipos.
+      turno: state.turno && {
+        reps: state.turno.reps,
+        rolling: state.turno.rolling,
+        rolls: state.turno.rolls,
+        last: state.turno.last,
+        order: state.turno.order,
+        now: state.turno.order ? state.turno.order[state.turno.i % state.turno.order.length] : null,
+      },
       // Reacciones recientes de los participantes (flotan en la pantalla del Tablero).
       reactions: (state.reactions ?? []).slice(-12),
       // Sorteo de equipos en curso: solo se ven los nombres que ya salieron de la tómbola.
@@ -451,6 +460,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         if (state.current && state.current.status !== 'done') throw new AppError(409, 'Termina la pregunta primero.');
         if (!teamOf(state, body.id)) throw new AppError(404, 'Ese equipo no existe.');
         state.teams = state.teams.filter((t) => t.id !== body.id);
+        state.turno = null;
         for (const member of Object.values(state.members)) if (member.team === body.id) member.team = null;
       }),
 
@@ -538,6 +548,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         state.used = {};
         state.current = null;
         state.sorteo = { plan, shown: 0 };
+        state.turno = null;
       });
     },
 
@@ -574,6 +585,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           if (!Number.isInteger(index) || index < 0 || index >= teams.length) throw new AppError(400, 'Equipo inválido.');
         }
         state.teams = teams;
+        state.turno = null;
         for (const [key, member] of Object.entries(state.members)) {
           const hit = Object.entries(assign).find(([person]) => nameKey(person) === key);
           member.team = hit ? teams[hit[1]].id : null;
@@ -644,6 +656,80 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       }),
 
     // Nadie supo: se muestra la respuesta.
+    // Turnos. 1) El organizador elige a una persona de cada equipo; 2) esas personas tiran un dado en su celular:
+    // el que saca más va primero. Los empatados vuelven a tirar entre ellos hasta desempatar.
+    '/api/admin/jeopardy/turn-rep': (store, body) =>
+      admin(store, body, (state) => {
+        const t = (state.turno ??= { reps: {}, slots: null, rolling: [], rolls: {}, last: {}, order: null, i: 0 });
+        if (t.slots) throw new AppError(409, 'Ya están los dados: reinícialos para cambiar a alguien.');
+        if (!teamOf(state, body.team)) throw new AppError(404, 'Ese equipo no existe.');
+        const member = state.members[nameKey(String(body.name ?? ''))];
+        if (!member || member.team !== body.team) throw new AppError(409, 'Esa persona no está en ese equipo.');
+        if (t.reps[body.team] === member.name) delete t.reps[body.team];
+        else t.reps[body.team] = member.name;
+      }),
+
+    '/api/admin/jeopardy/turn-start': (store, body) =>
+      admin(store, body, (state) => {
+        const t = state.turno;
+        if (state.teams.length < 2) throw new AppError(409, 'Hacen falta al menos dos equipos.');
+        if (!t || state.teams.some((team) => !t.reps[team.id])) throw new AppError(409, 'Elige a una persona de cada equipo.');
+        t.slots = [state.teams.map((team) => team.id)];
+        t.rolling = [...t.slots[0]];
+        t.rolls = {};
+        t.last = {};
+        t.order = null;
+        t.i = 0;
+      }),
+
+    // Quita los dados y el orden (se conservan las personas elegidas).
+    '/api/admin/jeopardy/turn-reset': (store, body) =>
+      admin(store, body, (state) => {
+        if (!state.turno) return;
+        Object.assign(state.turno, { slots: null, rolling: [], rolls: {}, last: {}, order: null, i: 0 });
+      }),
+
+    '/api/admin/jeopardy/turn-next': (store, body) =>
+      admin(store, body, (state) => {
+        const t = state.turno;
+        if (!t?.order) throw new AppError(409, 'Todavía no hay orden de turnos.');
+        t.i = (t.i + 1) % t.order.length;
+      }),
+
+    // El representante de un equipo tira su dado (valor al azar del 1 al 6).
+    '/api/jeopardy/turn-roll': async (store, body) => {
+      const person = await asPerson(store, body);
+      const meta = await partida(store, body);
+      return transaction(
+        store,
+        (state) => {
+          const t = state.turno;
+          const member = state.members[nameKey(person.name)];
+          if (!t?.rolling?.length) throw new AppError(409, 'Todavía no se tiran los dados.');
+          const team = member?.team;
+          if (!team || t.reps[team] !== member.name) throw new AppError(409, 'Solo tira quien representa a su equipo.');
+          if (!t.rolling.includes(team)) throw new AppError(409, 'Tu equipo no tiene que tirar ahora.');
+          if (t.rolls[team] !== undefined) throw new AppError(409, 'Ya tiraste. Espera a los demás.');
+          t.rolls[team] = randomInt(1, 7);
+          t.last[team] = t.rolls[team];
+          if (t.rolling.every((id) => t.rolls[id] !== undefined)) {
+            // Cada grupo empatado se abre en grupos por puntos, de mayor a menor; lo que siga empatado vuelve a tirar.
+            t.slots = t.slots.flatMap((slot) => {
+              if (slot.length === 1) return [slot];
+              const byValue = new Map();
+              for (const id of slot) byValue.set(t.rolls[id], [...(byValue.get(t.rolls[id]) ?? []), id]);
+              return [...byValue].sort((x, y) => y[0] - x[0]).map(([, ids]) => ids);
+            });
+            t.rolls = {};
+            t.rolling = t.slots.filter((slot) => slot.length > 1).flat();
+            if (!t.rolling.length) { t.order = t.slots.flat(); t.i = 0; }
+          }
+          return view(state, meta);
+        },
+        meta.record,
+      );
+    },
+
     // Duración de la cuenta regresiva: solo 10, 20, 30 segundos o 1 minuto.
     '/api/admin/jeopardy/timer-set': (store, body) => {
       if (!TIMER_OPTIONS.includes(body.seconds)) throw new AppError(400, 'Elige 10, 20, 30 o 60 segundos.');
@@ -674,6 +760,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       admin(store, body, (state) => {
         const cur = state.current;
         if (cur?.status === 'reading') delete state.used[cellKey(cur.c, cur.r)];
+        // Una pregunta que sí se jugó pasa el turno al siguiente equipo.
+        else if (cur && state.turno?.order) state.turno.i = (state.turno.i + 1) % state.turno.order.length;
         state.current = null;
       }),
 

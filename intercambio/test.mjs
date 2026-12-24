@@ -614,3 +614,42 @@ test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', asyn
   await j('pick', { c: 1, r: 0 });
   assert.equal((await state()).current.timer, undefined, 'cada pregunta empieza sin cuenta');
 });
+
+test('jeopardy: orden de turnos con dados, empates se repiten y el turno pasa al cerrar una pregunta', async () => {
+  const { j, play, rojos, azules, state } = await jeopardySetup();
+  assert.equal((await j('turn-start', {})).status, 409, 'faltan representantes');
+  assert.equal((await j('turn-rep', { team: rojos.id, name: 'Beto' })).status, 409, 'Beto es del otro equipo');
+  assert.equal((await j('turn-rep', { team: rojos.id, name: 'Ana' })).turno.reps[rojos.id], 'Ana');
+  assert.equal((await j('turn-rep', { team: azules.id, name: 'Beto' })).turno.reps[azules.id], 'Beto');
+  assert.equal((await play('turn-roll', { name: 'Ana', pin: '1234' })).status, 409, 'todavía no se tira');
+  assert.equal((await j('turn-start', {})).status, 200);
+  assert.equal((await j('turn-rep', { team: rojos.id, name: 'Ana' })).status, 409, 'ya no se cambia a mitad de los dados');
+  const roll = (name) => play('turn-roll', { name, pin: '1234' });
+  let seen = await state();
+  let guard = 0;
+  while (!seen.turno.order && guard++ < 60) {
+    for (const [team, name] of [[rojos.id, 'Ana'], [azules.id, 'Beto']]) {
+      if (seen.turno.rolling.includes(team) && seen.turno.rolls[team] === undefined) {
+        const out = await roll(name);
+        assert.equal(out.status, 200);
+        // Ana tira primero en cada ronda: no puede tirar dos veces mientras Beto no tire.
+        if (name === 'Ana') assert.equal((await roll(name)).status, 409, 'solo una vez por ronda');
+        seen = await state();
+      }
+    }
+    seen = await state();
+  }
+  assert.ok(seen.turno.order, 'se desempata tirando otra vez');
+  assert.equal(seen.turno.order.length, 2);
+  const [first, second] = seen.turno.order;
+  assert.ok(seen.turno.last[first] > seen.turno.last[second], 'el que sacó más va primero');
+  assert.equal(seen.turno.now, first);
+  await j('pick', { c: 0, r: 0 });
+  await j('close', {});
+  assert.equal((await state()).turno.now, first, 'cancelar una pregunta que apenas se leía no pasa el turno');
+  await j('pick', { c: 0, r: 0 });
+  await j('open', {});
+  await j('close', {});
+  assert.equal((await state()).turno.now, second, 'jugar una pregunta pasa el turno');
+  assert.equal((await j('turn-reset', {})).turno.order, null);
+});
