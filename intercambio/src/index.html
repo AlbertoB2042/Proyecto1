@@ -859,13 +859,26 @@
   }
 
   let awardTeam = ''; // el equipo elegido para dar puntos sobrevive a la actualización automática de la pantalla
+  // Elegir el equipo que contestó y marcar si acertó o falló (los puntos se aplican solos).
+  function awardBlock(data, cur, act) {
+    const team = el('select', { ariaLabel: 'Equipo que contestó' }, ...data.teams.map((t) => el('option', { value: t.id, textContent: t.name })));
+    if (data.teams.some((t) => t.id === awardTeam)) team.value = awardTeam;
+    team.onchange = () => { awardTeam = team.value; };
+    return [
+      el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Equipo que contestó:' }), team),
+      el('div', { className: 'row' },
+        button(`✔ Acertó (+${cur.value})`, (e) => act('award', { team: team.value, correct: true })(e)),
+        button(data.penalty ? `✘ Falló (−${cur.value})` : '✘ Falló', (e) => act('award', { team: team.value, correct: false })(e), 'soft')),
+    ];
+  }
+
   // Tablero (el que se proyecta). Si hay un Asistente abierto, ahí se ve la respuesta y se califica; si no, aquí:
   // se muestra la respuesta y luego se marca acertó o falló.
   function renderHost(root, data, push) {
     const act = (path, extra) => (e) => run(e.target, async () => push(await api('admin/jeopardy/' + path, { ...hostAuth(), ...extra })));
     const cur = data.current;
     const nodes = [
-      el('p', { className: 'note center', textContent: data.assistant ? '🟢 Asistente conectado: la respuesta y calificar están ahí.' : '⚪ Sin Asistente: aquí se muestra la respuesta y se califica.' }),
+      el('p', { className: 'note center', textContent: data.assistant ? '🟢 Asistente conectado' : '⚪ Sin Asistente' }),
       scoreboard(data, null, (team) => el('span', { className: 'adjust' },
         button(`−${data.step}`, act('score', { team: team.id, delta: -data.step }), 'soft small'),
         button(`+${data.step}`, act('score', { team: team.id, delta: data.step }), 'soft small'),
@@ -890,7 +903,6 @@
       } else if (cur.status === 'answering') {
         parts.push(el('p', { className: 'center big', textContent: `🔔 Contesta ${whoText(data, cur.buzz.name, cur.buzz.team)}` }));
         if (!cur.shown) {
-          if (data.assistant) parts.push(el('p', { className: 'center note', textContent: 'Califica desde el Asistente.' }));
           parts.push(row(button('Mostrar respuesta', act('reveal')), button('Cancelar pregunta', act('close'), 'soft')));
         } else {
           // Sin Asistente: acertó / falló solo aparece cuando la respuesta ya se mostró.
@@ -901,22 +913,14 @@
         }
       } else {
         if (cur.result || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
-        // Respuesta ya revelada y sin resultado: elige el equipo y marca si acertó o falló; los puntos se aplican solos.
+        // Respuesta ya revelada y sin resultado: con Asistente se califica allá; sin él, aquí.
         if (!cur.result && data.teams.length) {
-          const team = el('select', { ariaLabel: 'Equipo que contestó' }, ...data.teams.map((t) => el('option', { value: t.id, textContent: t.name })));
-          if (data.teams.some((t) => t.id === awardTeam)) team.value = awardTeam;
-          team.onchange = () => { awardTeam = team.value; };
-          parts.push(el('div', { className: 'row' }, el('span', { className: 'note', textContent: 'Equipo que contestó:' }), team));
-          parts.push(row(
-            button(`✔ Acertó (+${cur.value})`, (e) => act('award', { team: team.value, correct: true })(e)),
-            button(data.penalty ? `✘ Falló (−${cur.value})` : '✘ Falló', (e) => act('award', { team: team.value, correct: false })(e), 'soft'),
-          ));
+          if (!data.assistant) parts.push(...awardBlock(data, cur, act));
         }
         parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
     } else {
-      nodes.push(card(el('p', { className: 'center note', textContent: data.teams.length ? 'Elige una casilla del tablero.' : 'Primero crea los equipos (menú: Equipos y jugadores).' })));
     }
     root.replaceChildren(gameLayout(card(boardNode(data, (c, r, e) => act('pick', { c, r })(e))), nodes), ...(modal ? [modal] : []));
   }
@@ -953,7 +957,6 @@
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
         el('div', { className: 'clue', textContent: cur.q }),
         cur.img ? el('img', { className: 'clue-img', src: cur.img, alt: 'Foto de la pregunta' }) : null,
-        el('p', { className: 'center note', textContent: 'Respuesta (solo tú la ves):' }),
         el('p', { className: 'center big answer', textContent: cur.a }),
       ];
       if (cur.status === 'reading') {
@@ -973,8 +976,9 @@
         ));
         if (!cur.shown) parts.push(row(button('Mostrar respuesta en pantalla', act('reveal'), 'soft')));
       } else {
-        parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
-        parts.push(row(button('Cerrar pregunta', act('close'))));
+        if (cur.result || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
+        else parts.push(...awardBlock(data, cur, act));
+        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       nodes.push(card(...parts));
     }
