@@ -203,6 +203,24 @@
   .pts { font-size:2rem; font-weight:700; color:var(--accent); line-height:1.2; }
   .adjust { display:flex; gap:6px; margin-top:6px; }
   .board { display:grid; gap:6px; }
+  /* Pantalla de resultados: podio con los equipos en los pilares y confeti cayendo. */
+  .results h2 { margin:0 0 4px; font-size:clamp(1.4rem, 4vw, 2.4rem); }
+  .results .winner { margin:0 0 14px; text-align:center; font-weight:600; font-size:clamp(1rem, 2.6vw, 1.5rem); }
+  .podium { display:flex; align-items:flex-end; justify-content:center; gap:10px; height:clamp(260px, 52vh, 460px); }
+  .pillar { flex:1 1 0; max-width:240px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 8px; border-radius:14px 14px 0 0; text-align:center; color:#1e293b; box-shadow:0 6px 16px rgba(0,0,0,.18); }
+  .pillar.rise { animation:rise .9s ease-out both; transform-origin:bottom; }
+  .pillar .medal { font-size:clamp(2rem, 6vw, 3.6rem); line-height:1; }
+  .pillar .tname { font-weight:700; font-size:clamp(1rem, 2.8vw, 1.9rem); overflow-wrap:anywhere; }
+  .pillar .tpts { font-weight:700; font-size:clamp(.9rem, 2.2vw, 1.4rem); opacity:.85; }
+  .pillar.p1 { height:100%; background:linear-gradient(#fde68a, #f59e0b); }
+  .pillar.p2 { height:72%; background:linear-gradient(#e5e7eb, #94a3b8); }
+  .pillar.p3 { height:52%; background:linear-gradient(#fdba74, #c2763a); }
+  .rest { margin:12px 0 0; text-align:center; }
+  @keyframes rise { from { transform:scaleY(.05); opacity:0; } to { transform:scaleY(1); opacity:1; } }
+  .confetti { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:30; }
+  .confetti i { position:absolute; top:-5vh; width:10px; height:16px; opacity:.9; animation:fall linear infinite; }
+  @keyframes fall { to { transform:translateY(112vh) rotate(720deg); } }
+  @media (prefers-reduced-motion: reduce) { .confetti { display:none; } .pillar.rise { animation:none; } }
   .cat { display:flex; align-items:center; justify-content:center; min-height:56px; padding:6px; text-align:center; font-size:clamp(.65rem, 1.6vw, .9rem); font-weight:600; color:#fff; background:var(--violet); border-radius:8px; overflow-wrap:anywhere; }
   .cell { padding:14px 2px; font-size:clamp(.9rem, 2.6vw, 1.6rem); border-radius:8px; box-shadow:none; }
   .cell:disabled { opacity:1; cursor:default; transform:none; }
@@ -701,6 +719,7 @@
   // Menú lateral del organizador. El organizador general ve el intercambio y administra las partidas;
   // el organizador de una partida solo lleva esa partida (juego, equipos, jugadores y preguntas).
   function shell(active, bodyClass = '') {
+    setConfetti(false); // al cambiar de pantalla se apaga; la pantalla de resultados lo vuelve a encender
     const admin = (section) => () => run(null, async () => showAdmin(await api('admin/list', { key: adminKey }), section));
     const groups = [
       ...(panel === 'admin' ? [{ title: 'Intercambio', items: [['registro', '👥 Registro', admin('registro')], ['sorteo', '🎁 Sorteo', admin('sorteo')]] }] : []),
@@ -901,6 +920,57 @@
 
   const gameLayout = (boardCard, side) => el('div', { className: 'game' }, el('div', {}, boardCard), el('div', { className: 'side' }, ...side));
 
+  // El juego terminó cuando ya no queda ninguna pregunta por salir y nadie tiene una abierta.
+  const finished = (data) => data.teams.length > 0 && !data.current
+    && Object.keys(data.used).length >= data.categories.length * data.rows;
+
+  // Confeti: una sola capa fija que sobrevive a las actualizaciones de la pantalla (si no, se reiniciaría cada 2 s).
+  function setConfetti(on) {
+    const layer = document.getElementById('confetti');
+    if (!on) { layer?.remove(); return; }
+    if (layer) return;
+    const colors = ['#f59e0b', '#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#facc15'];
+    const box = el('div', { id: 'confetti', className: 'confetti', ariaHidden: 'true' });
+    for (let i = 0; i < 70; i++) {
+      const piece = el('i');
+      piece.style.left = `${Math.random() * 100}%`;
+      piece.style.background = colors[i % colors.length];
+      piece.style.animationDuration = `${3.5 + Math.random() * 3.5}s`;
+      piece.style.animationDelay = `${-Math.random() * 7}s`;
+      piece.style.transform = `rotate(${Math.floor(Math.random() * 360)}deg)`;
+      box.append(piece);
+    }
+    document.body.append(box);
+  }
+
+  // Podio: el primero al centro, el segundo a su izquierda y el tercero a su derecha. Los empatados comparten lugar.
+  let podiumSeen = false; // los pilares suben una sola vez, no en cada actualización
+  function podiumNode(data) {
+    const sorted = [...data.teams].sort((a, b) => b.score - a.score);
+    const place = (t) => 1 + sorted.filter((x) => x.score > t.score).length;
+    const top = sorted.slice(0, 3);
+    const arranged = top.length === 3 ? [top[1], top[0], top[2]] : top.length === 2 ? [top[1], top[0]] : top;
+    const medal = { 1: '🥇', 2: '🥈', 3: '🥉' };
+    const winners = sorted.filter((t) => place(t) === 1);
+    const headline = winners.length > 1 ? `¡Empate entre ${winners.map((t) => t.name).join(' y ')}!` : `¡Ganó ${winners[0].name}!`;
+    const pillars = arranged.map((t) => {
+      const n = Math.min(place(t), 3);
+      return el('div', { className: `pillar p${n}${podiumSeen ? '' : ' rise'}` },
+        el('div', { className: 'medal', textContent: medal[n] }),
+        el('div', { className: 'tname', textContent: t.name }),
+        el('div', { className: 'tpts', textContent: `${t.score} pts` }));
+    });
+    podiumSeen = true;
+    const rest = sorted.slice(3);
+    return card(
+      el('div', { className: 'results' },
+        el('h2', { className: 'center', textContent: '🏆 ¡Fin del juego!' }),
+        el('p', { className: 'winner', textContent: headline }),
+        el('div', { className: 'podium' }, ...pillars),
+        rest.length ? el('p', { className: 'rest note', textContent: rest.map((t) => `${place(t)}.º ${t.name} (${t.score} pts)`).join(' · ') }) : null,
+      ));
+  }
+
   function boardNode(data, onPick) {
     const grid = el('div', { className: 'board' });
     grid.style.gridTemplateColumns = `repeat(${data.categories.length}, minmax(0, 1fr))`;
@@ -946,6 +1016,7 @@
 
   // Quién tiene el turno, o cómo va el orden de turnos con los dados. Con `act` (organizador) trae los botones.
   function turnCard(data, act, beforePlay = false) {
+    if (finished(data)) return null; // ya no quedan turnos
     const t = data.turno;
     if (data.teams.length < 2) return null;
     const teamName = (id) => data.teams.find((x) => x.id === id)?.name ?? '';
@@ -1058,12 +1129,14 @@
       ] : [];
       const nodes = [title, scoreboard(data, null), turnCard(data)];
       if (!screen) nodes.push(card(el('p', { className: 'note center', textContent: !session ? 'Estás viendo el tablero. Entra con tu cuenta para jugar.' : 'No estás asignado a esta partida. Pídele al organizador que te agregue.' })));
-      root.replaceChildren(gameLayout(card(boardNode(data)), nodes), ...(cur ? [popup(...parts)] : []));
+      setConfetti(finished(data));
+      root.replaceChildren(gameLayout(finished(data) ? podiumNode(data) : card(boardNode(data)), nodes), ...(cur ? [popup(...parts)] : []));
       return;
     }
 
     // Celular del jugador: marcador, equipo y timbre.
-    const nodes = [title, scoreboard(data, me.team), turnCard(data)];
+    const over = finished(data);
+    const nodes = over ? [title, podiumNode(data), scoreboard(data, me.team)] : [title, scoreboard(data, me.team), turnCard(data)];
     // Quien representa a su equipo en los dados ve el botón para lanzar.
     const dice = data.turno;
     if (me.team && dice?.rolling?.includes(me.team) && dice.reps?.[me.team] === me.name) {
@@ -1090,7 +1163,7 @@
           : el('p', { className: 'note', textContent: 'El organizador todavía no crea los equipos.' }),
       ));
     } else if (!cur) {
-      nodes.push(card(el('p', { className: 'center note', textContent: 'Esperando la siguiente pregunta. Mira la pantalla.' })));
+      if (!over) nodes.push(card(el('p', { className: 'center note', textContent: 'Esperando la siguiente pregunta. Mira la pantalla.' })));
     } else {
       const parts = [el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }), cur.timer && cur.status !== 'done' ? timerNode(cur) : null];
       const failed = cur.locked.includes(me.team);
@@ -1118,6 +1191,7 @@
       };
     });
     nodes.push(el('div', { className: 'reacts' }, ...reactButtons));
+    setConfetti(finished(data));
     root.replaceChildren(el('div', { className: 'phone' }, ...nodes));
   }
 
@@ -1232,7 +1306,8 @@
       }
     } else {
     }
-    root.replaceChildren(gameLayout(card(boardNode(data, (c, r, e) => (assistantOn
+    setConfetti(finished(data));
+    root.replaceChildren(gameLayout(finished(data) ? podiumNode(data) : card(boardNode(data, (c, r, e) => (assistantOn
       // Si este mismo celular es el Asistente, al elegir una casilla pasa solo a la pestaña Asistente, donde están los controles.
       ? run(e.target, async () => { await api('admin/jeopardy/pick', { ...hostAuth(), c, r }); showAssistant(); })
       : act('pick', { c, r })(e)))), nodes), ...(modal ? [modal] : []));
@@ -1329,6 +1404,7 @@
   }
 
   function renderAssistant(root, data, push) {
+    setConfetti(false);
     syncTimerPill(data);
     const act = (path, extra) => (e) => run(e.target, async () => push(await api('admin/jeopardy/' + path, { ...hostAuth(), ...extra })));
     const cur = data.current;
