@@ -3,8 +3,6 @@ import { readFileSync } from 'node:fs';
 import { jeopardyRoutes, freshRecord, ADMIN_ONLY } from './jeopardy.mjs';
 
 const PAGE = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-// Música del Tablero (electro swing, comprimida para caber en una respuesta de Lambda).
-const MUSIC = readFileSync(new URL('./musica.ogg', import.meta.url)).toString('base64');
 
 const MAX_PEOPLE = 60;
 const MIN_PEOPLE = 3;
@@ -284,7 +282,7 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'content-security-policy':
-    "default-src 'none'; img-src https://baezjimenez.com data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; media-src 'self'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; img-src https://baezjimenez.com data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 const reply = (statusCode, type, body) => ({
@@ -298,10 +296,6 @@ export function createApp({ store, adminKey }) {
   return async function handle({ method, path, body }) {
     try {
       if (method === 'GET' && path === '/') return reply(200, 'text/html; charset=utf-8', PAGE);
-      if (method === 'GET' && path === '/musica.ogg') {
-        const out = reply(200, 'audio/ogg', MUSIC);
-        return { ...out, headers: { ...out.headers, 'cache-control': 'public, max-age=86400' }, isBase64Encoded: true };
-      }
       const route = method === 'POST' && Object.hasOwn(routes, path) ? routes[path] : null;
       if (!route) return json(404, { error: 'No encontrado.' });
       let data;
