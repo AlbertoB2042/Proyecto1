@@ -156,6 +156,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
   const ASSISTANT_MS = 6_000; // el Asistente avisa cada pocos segundos que sigue abierto
   const assistantOpen = (state) => Date.now() - (state.assistantAt ?? 0) < ASSISTANT_MS;
   const teamOf = (state, id) => state.teams.find((t) => t.id === id);
+  // Con el orden de turnos definido la partida ya empezó: los equipos quedan fijos hasta reiniciarla.
+  const STARTED = 'La partida ya empezó: reiníciala para cambiar los equipos.';
   const playing = (state, status) => {
     if (!state.current) throw new AppError(409, 'No hay una pregunta abierta.');
     if (state.current.status !== status) throw new AppError(409, 'Esa acción ya no aplica a esta pregunta.');
@@ -439,6 +441,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
     '/api/admin/jeopardy/team-add': (store, body) => {
       const name = cleanName(body.name);
       return admin(store, body, (state) => {
+        if (state.turno?.order) throw new AppError(409, STARTED);
         if (state.teams.length >= LIMITS.teams) throw new AppError(409, `Máximo ${LIMITS.teams} equipos.`);
         if (state.teams.some((t) => nameKey(t.name) === nameKey(name))) throw new AppError(409, 'Ya hay un equipo con ese nombre.');
         state.teams.push({ id: `t${state.nextTeam++}`, name, score: 0 });
@@ -457,6 +460,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
 
     '/api/admin/jeopardy/team-remove': (store, body) =>
       admin(store, body, (state) => {
+        if (state.turno?.order) throw new AppError(409, STARTED);
         if (state.current && state.current.status !== 'done') throw new AppError(409, 'Termina la pregunta primero.');
         if (!teamOf(state, body.id)) throw new AppError(404, 'Ese equipo no existe.');
         state.teams = state.teams.filter((t) => t.id !== body.id);
@@ -522,6 +526,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       const names = body.names.map(cleanName);
       if (new Set(names.map(nameKey)).size !== names.length) throw new AppError(400, 'Los equipos no pueden repetir nombre.');
       return admin(store, body, (state) => {
+        if (state.turno?.order) throw new AppError(409, STARTED);
         if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
         const bombos = new Map();
         for (const member of Object.values(state.members)) {
@@ -587,6 +592,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       if (new Set(names.map(nameKey)).size !== names.length) throw new AppError(400, 'Los equipos no pueden repetir nombre.');
       const assign = body.assign && typeof body.assign === 'object' ? body.assign : {};
       return admin(store, body, (state) => {
+        if (state.turno?.order) throw new AppError(409, STARTED);
         if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
         const teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
         for (const [person, index] of Object.entries(assign)) {
@@ -802,6 +808,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         for (const team of state.teams) team.score = 0;
         state.used = {};
         state.current = null;
+        // Se borra el orden de turnos: vuelve el armado (equipos y dados) antes de jugar otra vez.
+        if (state.turno) Object.assign(state.turno, { slots: null, rolling: [], rolls: {}, last: {}, order: null, i: 0 });
       }),
   };
 

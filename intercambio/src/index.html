@@ -1216,7 +1216,7 @@
     shell('partida').replaceChildren(el('h2', {}, 'Partida: ', partidaPicker(showHost)), content, el('div', { className: 'center' },
       button('Ver como jugador', () => { say(); showPartidas(); }, 'link'),
       button('Reiniciar partida', (e) => {
-        if (confirm('Los puntos vuelven a 0 y todas las preguntas quedan disponibles. ¿Reiniciar?')) run(e.target, async () => { await api('admin/jeopardy/reset', hostAuth()); say('Partida reiniciada.', 'ok'); });
+        if (confirm('Los puntos vuelven a 0, todas las preguntas quedan disponibles y se borra el orden de turnos (se pueden cambiar los equipos y hay que volver a tirar los dados). ¿Reiniciar?')) run(e.target, async () => { await api('admin/jeopardy/reset', hostAuth()); say('Partida reiniciada.', 'ok'); });
       }, 'link'),
     ));
     startPoll(() => api('admin/jeopardy/state', hostAuth()), (data, push) => renderHost(content, data, push));
@@ -1303,8 +1303,8 @@
       modal = popup(...parts);
       // Única forma de salir: tocar fuera de la ventana. Cancela la pregunta mientras solo se lee (antes de iniciar la cuenta)
       // y la cierra cuando ya terminó. Una vez iniciada la cuenta no se sale hasta que acabe, con cualquier resultado.
-      // Con el Asistente conectado, antes de la cuenta no se sale desde aquí; ya terminada sí, para poder cerrar sin ir al celular.
-      if ((cur.status === 'done' && cur.result !== undefined) || (!data.assistant && cur.status === 'reading' && !cur.timer)) {
+      // Vale igual con o sin Asistente conectado.
+      if ((cur.status === 'done' && cur.result !== undefined) || (cur.status === 'reading' && !cur.timer)) {
         modal.onclick = (e) => { if (e.target === modal) act('close')({ target: modal }); };
       }
     } else {
@@ -1454,6 +1454,8 @@
       } else {
         if (cur.result !== undefined || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
         else parts.push(...awardBlock(data, cur, act));
+        // El celular no tiene «afuera»: ya con resultado (acertó o falló), aquí sale el botón para cerrar.
+        if (cur.result !== undefined) parts.push(row(button('Cerrar pregunta', act('close'))));
       }
       nodes.push(card(...parts));
     }

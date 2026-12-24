@@ -700,3 +700,16 @@ test('jeopardy: con la respuesta a la vista no se sale hasta marcar si acertó o
   assert.equal((await j('close', {})).status, 200, 'con el resultado ya se puede salir');
   assert.equal((await state()).current, null);
 });
+
+test('jeopardy: ya empezada la partida no se cambian los equipos hasta reiniciarla', async () => {
+  const { j, rojos, state } = await jeopardySetup({ turns: true });
+  assert.equal((await j('team-add', { name: 'Morados' })).status, 409, 'no se agregan equipos');
+  assert.equal((await j('team-remove', { id: rojos.id })).status, 409, 'no se quitan equipos');
+  assert.equal((await j('teams-set', { names: ['A', 'B'], assign: {} })).status, 409, 'no se rearman');
+  assert.equal((await j('sorteo-start', { names: ['A', 'B'] })).status, 409, 'no hay otro sorteo');
+  const reset = await j('reset', {});
+  assert.equal(reset.turno.order, null, 'reiniciar borra el orden de turnos');
+  assert.equal((await j('pick', { c: 0, r: 0 })).status, 409, 'hay que volver a tirar los dados');
+  assert.equal((await j('team-add', { name: 'Morados' })).status, 200, 'reiniciada, se pueden cambiar los equipos');
+  assert.equal((await state()).teams.length, 4);
+});
