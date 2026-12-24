@@ -40,10 +40,11 @@
   /* Con el menú lateral el tablero y el marcador caben en columnas solo en pantallas muy anchas. */
   @media (max-width:1299px) { #view.shell .game { grid-template-columns:minmax(0,1fr); } #view.shell .game .side { order:-1; } }
   /* Diseño del Tablero (se proyecta): menús ocultos, el tablero ocupa casi toda la pantalla y los marcadores quedan a la derecha. */
-  #proj-exit { display:none; }
+  #proj-exit, #music-btn { display:none; }
   body.proj header, body.proj .sidebar, body.proj #view > .shell-body > h2, body.proj #view > .shell-body > .center { display:none; }
   body.host #proj-exit { display:block; position:fixed; bottom:10px; right:12px; z-index:20; padding:6px 12px; font-size:.85rem; opacity:.45; }
-  body.host #proj-exit:hover { opacity:1; }
+  body.host #proj-exit:hover, body.host #music-btn:hover { opacity:1; }
+  body.host #music-btn { display:block; position:fixed; bottom:10px; right:130px; z-index:20; padding:6px 12px; font-size:.85rem; opacity:.45; }
   body.proj main { max-width:none; padding:14px 18px; }
   body.proj #view.shell { grid-template-columns:minmax(0,1fr); }
   body.proj .cat { min-height:clamp(48px, 9vh, 100px); font-size:clamp(.8rem, min(1.6vw, 3vh), 1.6rem); }
@@ -218,6 +219,7 @@
 <body>
 <select id="timer-pill" aria-label="Duración de la cuenta"><option value="10">⏱ 10 s</option><option value="20">⏱ 20 s</option><option value="30">⏱ 30 s</option><option value="60">⏱ 1 min</option></select>
 <div id="reactions" aria-hidden="true"></div>
+<button id="music-btn" type="button" class="soft small" aria-label="Música">🔇 Música</button>
 <button id="proj-exit" type="button" class="soft small">☰ Menú</button>
 <header><button id="burger" type="button" aria-label="Menú" aria-expanded="false" aria-controls="menu">☰</button><h1 id="home">🏠 <span>Hub familiar</span></h1><nav id="menu"></nav></header>
 <main>
@@ -340,7 +342,10 @@
       box.classList.toggle('low', left > 0 && left <= 5000);
       box.classList.toggle('over', left === 0);
       // Solo suena en el Tablero proyectado, no en el celular del Asistente ni en los de los jugadores.
-      if (left > 0 && document.body.classList.contains('host') && !assistantOn) tictac.beat(Math.ceil(left / 1000), left <= 5000);
+      if (document.body.classList.contains('host') && !assistantOn) {
+        music.hush(left > 0); // la música se calla mientras corre la cuenta
+        if (left > 0) tictac.beat(Math.ceil(left / 1000), left <= 5000);
+      }
     };
     tick();
     const id = setInterval(() => { if (!box.isConnected) clearInterval(id); else tick(); }, 200);
@@ -365,6 +370,47 @@
       setTimeout(() => node.remove(), 4400);
     }, i * 300));
   }
+
+  // Música de fondo del Tablero (la que se proyecta). Los navegadores no dejan sonar solos: se activa con el botón.
+  // Baja el volumen mientras hay una pregunta abierta. Se descarga una vez y suena en bucle.
+  const music = (() => {
+    let audio = null;
+    let wanted = false;
+    let quiet = false;
+    let hushed = false;
+    const btn = document.getElementById('music-btn');
+    const paint = () => { btn.textContent = wanted ? '🔊 Música' : '🔇 Música'; };
+    const volume = () => { if (audio) audio.volume = quiet ? 0.08 : 0.3; };
+    const sync = () => { if (!audio) return; if (wanted && !hushed) audio.play().catch(() => {}); else audio.pause(); };
+    // Se reproduce directo desde /musica.ogg: así `play()` sale dentro del mismo toque que abrió la pantalla.
+    async function play() {
+      if (!audio) {
+        audio = new Audio('/musica.ogg');
+        audio.loop = true;
+      }
+      volume();
+      await audio.play();
+    }
+    btn.onclick = async () => {
+      wanted = !wanted;
+      paint();
+      try { if (wanted) await play(); else audio?.pause(); } catch { wanted = false; paint(); }
+    };
+    return {
+      // Al entrar al Tablero empieza sola (el navegador la deja porque viene de un toque); si no, queda el botón.
+      async start() {
+        if (wanted) return;
+        wanted = true;
+        paint();
+        try { await play(); } catch { wanted = false; paint(); }
+      },
+      // Al salir del Tablero se apaga (hay que volver a encenderla al regresar).
+      stop() { wanted = false; audio?.pause(); paint(); },
+      quiet(on) { quiet = on; volume(); },
+      // Mientras corre la cuenta regresiva se calla (suena el tic-tac) y después sigue.
+      hush(on) { if (hushed === on) return; hushed = on; sync(); },
+    };
+  })();
 
   // Tic-tac de la cuenta regresiva: suena en el Tablero (la pantalla que se proyecta) mientras corre el reloj. Se genera con
   // WebAudio, sin archivo. Los navegadores solo dejan sonar después de un toque, así que se despierta con el primero.
@@ -826,6 +872,7 @@
 
   function leave() {
     document.body.classList.remove('proj', 'host', 'assist');
+    music.stop();
     tictac.reset();
     view.className = '';
     stopPoll();
@@ -1088,6 +1135,7 @@
     document.body.classList.add('host', 'proj');
     menuBtn.textContent = '☰ Menú';
     tictac.wake();
+    if (!assistantOn) music.start(); // en el celular del Asistente no suena
     shell('partida').replaceChildren(el('h2', {}, 'Partida: ', partidaPicker(showHost)), content, el('div', { className: 'center' },
       button('Ver como jugador', () => { say(); showPartidas(); }, 'link'),
       button('Reiniciar partida', (e) => {
@@ -1132,7 +1180,8 @@
     ];
     if (data.sorteo || !data.teams.length) return renderSorteo(root, data, act);
     let modal = null;
-    if (!cur?.timer) tictac.reset();
+    music.quiet(!!cur);
+    if (!cur?.timer) { tictac.reset(); music.hush(false); }
     if (cur) {
       const parts = [
         el('p', { className: 'note center', textContent: `${cur.category} · ${cur.value} puntos` }),
@@ -1193,6 +1242,8 @@
   let seenDraws = null; // cuántos nombres había la última vez que se dibujó (para anunciar solo el nuevo)
   let drawLock = 0; // hasta cuándo se espera la animación antes de dejar sacar otro nombre
   function renderSorteo(root, data, act) {
+    music.quiet(false);
+    music.hush(false);
     const sorteo = data.sorteo;
     if (!sorteo) {
       seenDraws = null;
