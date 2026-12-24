@@ -579,6 +579,9 @@ test('jeopardy: el sorteo mezcla el orden de salida pero cada bombo queda parejo
       const groups = drawn.filter((x) => x.team === team).map((x) => groupOf[x.name]).sort();
       assert.deepEqual(groups, [1, 2, 3, 4], 'cada equipo recibe uno de cada bombo');
     }
+    for (let i = 0; i + 3 <= 12; i += 3) {
+      assert.equal(new Set(drawn.slice(i, i + 3).map((x) => x.team)).size, 3, 'salen de uno en uno por equipo: cada tres nombres, uno para cada equipo');
+    }
     const order = drawn.map((x) => groupOf[x.name]);
     if (order.slice(0, 4).some((g, i, a) => g !== a[0])) mixed = true;
     await j('sorteo-end', {});

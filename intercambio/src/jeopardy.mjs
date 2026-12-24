@@ -514,7 +514,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       }),
 
     // Sorteo de equipos «como en el Mundial»: deja los equipos vacíos y prepara el orden en que saldrán los nombres.
-    // Cada bombo (grupo) se reparte parejo entre los equipos, pero los nombres salen de la tómbola en cualquier orden.
+    // Cada bombo (grupo) se reparte parejo entre los equipos. Los nombres salen de uno en uno, por turno de equipo
+    // (1, 2, 3, 1, 2, 3…), y dentro de cada equipo en cualquier orden.
     // Quien no tiene bombo no entra.
     '/api/admin/jeopardy/sorteo-start': (store, body) => {
       if (!Array.isArray(body.names) || body.names.length < 2 || body.names.length > LIMITS.teams) throw new AppError(400, `Pon entre 2 y ${LIMITS.teams} equipos.`);
@@ -529,19 +530,27 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           bombos.get(member.group).push(member.name);
         }
         if (!bombos.size) throw new AppError(409, 'Faltan los grupos de las personas: asígnalos en «Equipos y jugadores».');
-        const plan = [];
+        // 1) Cada bombo se reparte parejo entre los equipos (así quedan equilibrados).
+        const lists = names.map(() => []);
         let turn = randomInt(names.length);
-        for (const [bombo, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
+        for (const [, people] of [...bombos].sort((x, y) => x[0] - y[0])) {
           for (let i = people.length - 1; i > 0; i--) {
             const j = randomInt(i + 1);
             [people[i], people[j]] = [people[j], people[i]];
           }
-          for (const name of people) plan.push({ name, team: turn++ % names.length, bombo });
+          for (const name of people) lists[turn++ % names.length].push(name);
         }
-        // El reparto ya quedó parejo por bombo; el orden en que salen los nombres de la tómbola es al azar entre todos.
-        for (let i = plan.length - 1; i > 0; i--) {
-          const j = randomInt(i + 1);
-          [plan[i], plan[j]] = [plan[j], plan[i]];
+        // 2) El orden de salida: un nombre para el equipo 1, otro para el 2, otro para el 3… y vuelta a empezar.
+        //    Dentro de cada equipo los nombres salen al azar, sin importar de qué bombo sean.
+        for (const list of lists) {
+          for (let i = list.length - 1; i > 0; i--) {
+            const j = randomInt(i + 1);
+            [list[i], list[j]] = [list[j], list[i]];
+          }
+        }
+        const plan = [];
+        while (lists.some((list) => list.length)) {
+          lists.forEach((list, team) => { if (list.length) plan.push({ name: list.pop(), team }); });
         }
         state.teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
         for (const member of Object.values(state.members)) member.team = null;
