@@ -1222,12 +1222,12 @@
         if (!cur.result && data.teams.length) {
           if (!data.assistant) parts.push(...awardBlock(data, cur, act));
         }
-        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       modal = popup(...parts);
       // Única forma de salir: tocar fuera de la ventana. Cancela la pregunta mientras solo se lee (antes de iniciar la cuenta)
       // y la cierra cuando ya terminó. Una vez iniciada la cuenta no se sale hasta que acabe, con cualquier resultado.
-      if (!data.assistant && ((cur.status === 'reading' && !cur.timer) || cur.status === 'done')) {
+      // Con el Asistente conectado, antes de la cuenta no se sale desde aquí; ya terminada sí, para poder cerrar sin ir al celular.
+      if ((cur.status === 'done' && cur.result !== undefined) || (!data.assistant && cur.status === 'reading' && !cur.timer)) {
         modal.onclick = (e) => { if (e.target === modal) act('close')({ target: modal }); };
       }
     } else {
@@ -1375,7 +1375,6 @@
       } else {
         if (cur.result !== undefined || !data.teams.length) parts.push(el('p', { className: 'center big result', textContent: resultText(data, cur) }));
         else parts.push(...awardBlock(data, cur, act));
-        parts.push(row(button('Cerrar pregunta', act('close'), cur.result ? '' : 'soft')));
       }
       nodes.push(card(...parts));
     }

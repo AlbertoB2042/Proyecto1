@@ -689,3 +689,14 @@ test('jeopardy: orden de turnos con dados, empates se repiten y el turno pasa al
   assert.equal((await state()).turno.now, second, 'jugar una pregunta pasa el turno');
   assert.equal((await j('turn-reset', {})).turno.order, null);
 });
+
+test('jeopardy: con la respuesta a la vista no se sale hasta marcar si acertó o falló', async () => {
+  const { j, rojos, state } = await jeopardySetup({ turns: true });
+  await j('pick', { c: 0, r: 0 });
+  await j('timer-start', {});
+  assert.equal((await j('reveal', {})).current.status, 'done');
+  assert.equal((await j('close', {})).status, 409, 'sin resultado no se cierra');
+  await j('award', { team: rojos.id, correct: true });
+  assert.equal((await j('close', {})).status, 200, 'con el resultado ya se puede salir');
+  assert.equal((await state()).current, null);
+});
