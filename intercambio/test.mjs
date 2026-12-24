@@ -613,6 +613,10 @@ test('jeopardy: cuenta regresiva con duraciones fijas, visible para todos', asyn
   const started = await j('timer-start', {});
   assert.ok(started.current.timer.left > 8000 && started.current.timer.left <= 10000);
   assert.ok((await state()).current.timer.left > 0, 'los jugadores también ven el reloj');
+  const opened = await j('open', {});
+  assert.equal(opened.current.status, 'open');
+  assert.equal(opened.current.timer, undefined, 'abrir el timbre corta la cuenta');
+  assert.equal((await state()).current.timer, undefined);
   await j('close', {});
   await j('pick', { c: 1, r: 0 });
   assert.equal((await state()).current.timer, undefined, 'cada pregunta empieza sin cuenta');

@@ -616,7 +616,12 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         state.current = { c, r, status: 'reading', buzz: null, locked: [] };
       }),
 
-    '/api/admin/jeopardy/open': (store, body) => admin(store, body, (state) => (playing(state, 'reading').status = 'open')),
+    '/api/admin/jeopardy/open': (store, body) => admin(store, body, (state) => {
+        // Abrir el timbre corta la cuenta: significa que el equipo del turno se equivocó.
+        const cur = playing(state, 'reading');
+        cur.status = 'open';
+        delete cur.timerEnd;
+      }),
 
     // El Asistente (pantalla privada del organizador) avisa que sigue abierto.
     '/api/admin/jeopardy/assistant-ping': (store, body) =>

@@ -1353,7 +1353,7 @@
         el('div', { className: 'clue', textContent: cur.q }),
         cur.img ? el('img', { className: 'clue-img', src: cur.img, alt: 'Foto de la pregunta' }) : null,
         el('p', { className: 'center big answer', textContent: cur.a }),
-        cur.status === 'done' ? null : cur.timer ? timerNode(cur) : row(button('⏱ Iniciar cuenta', act('timer-start'))),
+        cur.status === 'done' ? null : cur.timer ? timerNode(cur) : cur.status === 'reading' ? row(button('⏱ Iniciar cuenta', act('timer-start'))) : null,
       ];
       if (cur.status === 'reading') {
         parts.push(row(...(cur.timer ? [button('Abrir timbre', act('open')), button('Mostrar respuesta en pantalla', act('reveal'), 'soft')] : []), button('Cancelar pregunta', act('close'), 'soft')));
