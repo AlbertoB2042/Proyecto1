@@ -909,7 +909,6 @@
       return card(
         el('p', { className: 'center note', textContent: 'Turno de' }),
         el('div', { className: 'turn-now', textContent: teamName(t.now) }),
-        el('p', { className: 'center note', textContent: t.order.map((id, i) => `${i + 1}° ${teamName(id)} ${face(t.last?.[id])}`).join('  ·  ') }),
         // Antes de empezar solo se puede repetir el sorteo de dados; ya jugando solo se puede pasar el turno.
         act ? el('div', { className: 'row' }, beforePlay ? button('🎲 Repetir dados', act('turn-reset'), 'soft small') : button('⏭ Pasar turno', act('turn-next'), 'soft small')) : null,
       );
