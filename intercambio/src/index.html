@@ -148,7 +148,6 @@
   @keyframes open-top { to { transform:translate(-35%, -80%) rotate(-40deg); opacity:0; } }
   @keyframes open-bottom { to { transform:translate(30%, 80%) rotate(30deg); opacity:0; } }
   @keyframes paper-out { 0% { opacity:0; transform:translate(-50%, -50%) scale(.2, .05); } 55% { opacity:1; transform:translate(-50%, -58%) scale(1, .15); } 100% { opacity:1; transform:translate(-50%, -50%) scale(1); } }
-  @media (prefers-reduced-motion: reduce) { .capsule, .capsule .half { animation:none; } .capsule .half { display:none; } .paper { animation:none; opacity:1; transform:translate(-50%, -50%); } }
   .names { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin:8px 0; }
   input.count { width:90px; }
   ul.bombos li { padding:6px 0; }
@@ -233,7 +232,6 @@
   .confetti { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:30; }
   .confetti i { position:absolute; top:-5vh; width:10px; height:16px; opacity:.9; animation:fall linear infinite; }
   @keyframes fall { to { transform:translateY(112vh) rotate(720deg); } }
-  @media (prefers-reduced-motion: reduce) { .confetti { display:none; } .pillar.rise { animation:none; } }
   .cat { display:flex; align-items:center; justify-content:center; min-height:56px; padding:6px; text-align:center; font-size:clamp(.65rem, 1.6vw, .9rem); font-weight:600; color:#fff; background:var(--violet); border-radius:8px; overflow-wrap:anywhere; }
   .cell { padding:14px 2px; font-size:clamp(.9rem, 2.6vw, 1.6rem); border-radius:8px; box-shadow:none; }
   .cell:disabled { opacity:1; cursor:default; transform:none; }
