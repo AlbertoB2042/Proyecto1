@@ -686,7 +686,9 @@
     track({ r: 'reloj' });
     view.className = 'narrow';
     let total = sandSeconds * 1000;
-    let left = total; // ms que faltan
+    // Como uno de verdad: en reposo toda la arena está abajo; al voltearlo queda arriba y empieza a caer.
+    let left = 0; // ms que faltan (la arena que queda arriba)
+    let idle = true; // todavía no se voltea: arena abajo y se muestra la duración elegida
     let endAt = null; // corriendo: cuándo se acaba; en pausa: null
     let audio = null;
     const topSand = el('div', { className: 'sand' });
@@ -704,13 +706,14 @@
       try { audio ??= new AudioContext(); audio.resume(); } catch { /* sin sonido */ }
       total = sandSeconds * 1000;
       left = total;
+      idle = false;
       endAt = Date.now() + total;
       glass.classList.remove('flip');
       void glass.offsetWidth; // vuelve a correr la animación de voltear
       glass.classList.add('flip');
       paint();
     });
-    const length = el('select', { ariaLabel: 'Duración', onchange: () => { sandSeconds = Number(length.value); total = left = sandSeconds * 1000; endAt = null; paint(); } },
+    const length = el('select', { ariaLabel: 'Duración', onchange: () => { sandSeconds = Number(length.value); total = sandSeconds * 1000; left = 0; idle = true; endAt = null; paint(); } },
       ...[[15, '15 segundos'], [30, '30 segundos'], [60, '1 minuto'], [90, '1 minuto y medio'], [120, '2 minutos'], [180, '3 minutos'], [300, '5 minutos']].map(([n, t]) => el('option', { value: String(n), textContent: t, selected: n === sandSeconds })));
     // Campanita de tres golpes al acabarse la arena (sin archivo, con WebAudio).
     const ring = () => {
@@ -735,10 +738,10 @@
       topSand.style.height = `${share * 100}%`;
       bottomSand.style.height = `${(1 - share) * 100}%`;
       stream.hidden = !endAt || left === 0;
-      clock.textContent = left === 0 ? '¡Se acabó el tiempo!' : fmt(left);
-      clock.classList.toggle('over', left === 0);
+      clock.textContent = idle ? fmt(total) : left === 0 ? '¡Se acabó el tiempo!' : fmt(left);
+      clock.classList.toggle('over', !idle && left === 0);
       pause.textContent = endAt ? '⏸ Pausa' : '▶ Seguir';
-      pause.disabled = left === 0 || left === total && !endAt;
+      pause.disabled = left === 0;
       length.disabled = !!endAt;
     }
     const id = setInterval(() => { if (!glass.isConnected) clearInterval(id); else if (endAt) paint(); }, 100);
