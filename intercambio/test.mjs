@@ -752,7 +752,7 @@ test('jeopardy: quien organiza la partida no juega en ella', async () => {
   assert.ok(seen.teams.length >= 2);
 });
 
-test('trivia: todos contestan a la vez, puntos por acertar y rapidez, el organizador no juega', async () => {
+test('trivia: todos contestan a la vez, puntos por acertar y rapidez, y quien organiza también juega', async () => {
   const { QUESTIONS } = await import('./src/trivia-preguntas.mjs');
   const { pointsFor } = await import('./src/trivia.mjs');
   const { call, admin } = setup();
@@ -765,7 +765,6 @@ test('trivia: todos contestan a la vez, puntos por acertar y rapidez, el organiz
   assert.equal((await call('admin/trivia/next', { organizer: { name: 'Ana', pin: '1234' }, p })).status, 403, 'quien no organiza no la lleva');
   assert.equal((await org('next')).status, 409, 'sin jugadores no empieza');
   for (const name of ['Ana', 'Beto']) await org('member-set', { name, in: true });
-  assert.equal((await org('member-set', { name: 'Carla', in: true })).status, 409, 'quien organiza no juega');
   assert.equal((await org('member-set', { name: 'Nadie', in: true })).status, 404);
 
   const first = await org('next');
@@ -778,10 +777,12 @@ test('trivia: todos contestan a la vez, puntos por acertar y rapidez, el organiz
   assert.equal((await answer('Ana', q.key)).status, 200);
   assert.equal((await answer('Ana', q.key)).status, 409, 'una sola respuesta por pregunta');
   assert.equal((await answer('Beto', (q.key + 1) % q.options.length)).status, 200);
-  assert.equal((await answer('Carla', q.key)).status, 409, 'quien organiza no contesta');
+  assert.equal((await answer('Carla', q.key)).status, 403, 'quien organiza pero no está entre los jugadores no contesta');
   assert.equal((await answer('Dani', q.key)).status, 403, 'quien no está en la trivia no contesta');
   assert.equal((await answer('Ana', 9)).status, 409);
   assert.deepEqual((await call('trivia/state', { p })).current.answered.sort(), ['Ana', 'Beto']);
+  assert.equal((await org('member-set', { name: 'Carla', in: true })).status, 200, 'quien organiza también puede jugar');
+  assert.equal((await answer('Carla', q.key)).status, 200, 'y contestar');
   assert.equal((await org('next')).status, 409, 'no se pasa sin mostrar la respuesta');
 
   const shown = await org('reveal');

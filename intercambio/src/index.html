@@ -171,6 +171,10 @@
   .topts { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; margin:12px 0; }
   .topt { display:flex; align-items:center; gap:12px; min-height:72px; padding:14px 16px; border:none; border-radius:14px; color:#fff; text-align:left; font-weight:700; font-size:clamp(1rem, 2.4vw, 1.7rem); line-height:1.2; box-shadow:0 4px 12px rgba(0,0,0,.18); overflow-wrap:anywhere; }
   .phone .topts { grid-template-columns:minmax(0,1fr); }
+  body.trivia-host #proj-exit { display:block; position:fixed; bottom:10px; right:12px; z-index:20; padding:6px 12px; font-size:.85rem; opacity:.45; }
+  body.trivia-host.proj .tq { font-size:clamp(2rem, 4.6vw, 4.4rem); }
+  body.trivia-host.proj .topt { min-height:clamp(80px, 13vh, 150px); font-size:clamp(1.3rem, 3vw, 2.6rem); }
+  body.trivia-host.proj .timer { font-size:clamp(2.6rem, 7vw, 5.5rem); }
   .phone .topt { overflow-wrap:break-word; font-size:1.2rem; }
   .topt b { flex:none; display:grid; place-items:center; width:1.9em; height:1.9em; border-radius:50%; background:rgba(255,255,255,.25); }
   .topt span { flex:1; min-width:0; }
@@ -1136,7 +1140,7 @@
   addEventListener('pagehide', () => { if (assistantOn) pingAssistant(true); });
 
   function leave() {
-    document.body.classList.remove('proj', 'host', 'assist');
+    document.body.classList.remove('proj', 'host', 'assist', 'trivia-host');
     music.stop();
     tictac.reset();
     view.className = '';
@@ -1985,11 +1989,27 @@
   function goTrivia() {
     if (!triviaSession) return showStart(false, 'trivia');
     run(null, async () => {
-      // Quien organiza una trivia entra a su pantalla; los demás van a jugar.
+      // Quien organiza una trivia elige entre el Tablero (se proyecta) y el Asistente (su celular, donde juega).
       const me = await api('trivia/me', triviaSession);
-      if (me.organizer) return showTriviaHost(me.partidas[0].id);
       const { partidas } = await api('trivia/list', {});
       const mine = partidas.filter((x) => x.players.some((n) => plain(n) === plain(triviaMe())));
+      if (me.organizer) {
+        const p = me.partidas[0].id;
+        leave();
+        setMenu('trivia');
+        track({ r: 'trivia' });
+        view.className = '';
+        const option = (icon, title, what, go) => el('button', { type: 'button', className: 'tile', onclick: () => { say(); go(); } },
+          el('span', { className: 'icon', textContent: icon }), el('span', { className: 'title', textContent: title }), el('span', { className: 'what', textContent: what }));
+        view.replaceChildren(
+          el('p', { className: 'center', textContent: `Hola, ${triviaMe()}. Organizas «${me.partidas[0].name}». ¿Qué vas a usar?` }),
+          el('div', { className: 'tiles two' },
+            option('📺', 'Tablero', 'La pantalla que se proyecta: las preguntas en grande, las respuestas y la tabla. Avanza sola.', () => showTriviaHost(p)),
+            option('🕵️', 'Asistente', 'Tu celular: ahí juegas y contestas como los demás.', () => showTriviaPlay(p)),
+          ),
+        );
+        return;
+      }
       if (mine.length === 1) return showTriviaPlay(mine[0].id);
       leave();
       setMenu('trivia');
@@ -2022,6 +2042,8 @@
 
   // --- Pantalla del organizador (la que se proyecta) ---
   let triviaAuto = { key: null, timer: null };
+  const NEXT_MS = 8000; // tras mostrar la respuesta, la siguiente pregunta sale sola a los 8 segundos
+  let triviaHold = false; // el organizador detuvo el avance automático
   function showTriviaHost(p) {
     run(null, async () => {
       const mine = (await api('trivia/me', triviaSession)).partidas;
@@ -2029,6 +2051,9 @@
       setMenu('trivia');
       track({ r: 'triviahost', p });
       view.className = '';
+      // Como el Tablero de Jeopardy: se proyecta sin menús; el botón de abajo los muestra.
+      document.body.classList.add('proj', 'trivia-host');
+      menuBtn.textContent = '☰ Menú';
       const picker = mine.length > 1 ? el('select', { className: 'picker', onchange: (e) => showTriviaHost(e.target.value) }, ...mine.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === p }))) : null;
       const content = el('div');
       view.replaceChildren(
@@ -2046,13 +2071,20 @@
     const act = (path, extra) => (e) => run(e?.target, async () => push(await api('admin/trivia/' + path, { ...triviaAuth(data.id), ...extra })));
     const cur = data.current;
     setConfetti(data.done);
-    // Se muestra la respuesta sola cuando todos contestaron o cuando se acaba el tiempo.
+    // La trivia avanza sola: la respuesta sale cuando todos contestaron o se acaba el tiempo, y unos segundos después
+    // sale la siguiente pregunta. Si hay dos pantallas de organizador abiertas, el servidor solo acepta el primer paso.
     const key = `${data.id}-${data.i}`;
+    const quiet = (path) => api('admin/trivia/' + path, triviaAuth(data.id)).then(push).catch(() => {});
     if (cur?.status === 'open') {
       const all = data.players.length > 0 && cur.answered.length >= data.players.length;
       if (triviaAuto.key !== key || all) {
         clearTimeout(triviaAuto.timer);
-        triviaAuto = { key, timer: setTimeout(() => { if (root.isConnected) act('reveal')(); }, all ? 900 : cur.timer.left + 300) };
+        triviaAuto = { key, timer: setTimeout(() => { if (root.isConnected) quiet('reveal'); }, all ? 900 : cur.timer.left + 300) };
+      }
+    } else if (cur?.status === 'revealed' && !triviaHold) {
+      if (triviaAuto.key !== `${key}-next`) {
+        clearTimeout(triviaAuto.timer);
+        triviaAuto = { key: `${key}-next`, at: Date.now() + NEXT_MS, timer: setTimeout(() => { if (root.isConnected && !triviaHold) quiet('next'); }, NEXT_MS) };
       }
     } else {
       clearTimeout(triviaAuto.timer);
@@ -2065,8 +2097,7 @@
     }
     if (data.i < 0) {
       // Antes de empezar: jugadores y tiempo por pregunta.
-      const others = data.registered.filter((n) => !data.organizers.some((o) => plain(o) === plain(n)));
-      const chips = others.map((n) => {
+      const chips = data.registered.map((n) => {
         const inside = data.players.some((x) => plain(x) === plain(n));
         return button(n, act('member-set', { name: n, in: !inside }), 'chip' + (inside ? ' on' : ''));
       });
@@ -2083,7 +2114,7 @@
         ),
         card(
           el('h2', { textContent: `Jugadores: ${data.players.length}` }),
-          el('p', { className: 'note', textContent: 'Toca un nombre para meterlo o sacarlo. Quien organiza no juega.' }),
+          el('p', { className: 'note', textContent: 'Toca un nombre para meterlo o sacarlo. Quien organiza también puede jugar.' }),
           el('div', { className: 'chips' }, ...chips),
         ),
       ));
@@ -2109,6 +2140,18 @@
     // Respuesta revelada: la correcta resaltada, cuántos eligieron cada opción y cómo va la tabla.
     const gained = Object.entries(results).filter(([, r]) => r.pts > 0).sort((a, b) => b[1].pts - a[1].pts);
     const last = cur.n >= data.total;
+    // Cuenta para la siguiente pregunta, con botón para detener o seguir el avance automático.
+    const countdown = el('p', { className: 'center note' });
+    const paintCountdown = () => {
+      countdown.textContent = triviaHold ? 'Avance automático detenido.' : `${last ? 'Resultados' : 'Siguiente pregunta'} en ${Math.max(0, Math.ceil(((triviaAuto.at ?? Date.now()) - Date.now()) / 1000))} s`;
+    };
+    paintCountdown();
+    const cdId = setInterval(() => { if (!countdown.isConnected) clearInterval(cdId); else paintCountdown(); }, 250);
+    const hold = button(triviaHold ? '▶ Seguir avanzando solo' : '⏸ Detener avance', () => {
+      triviaHold = !triviaHold;
+      if (triviaHold) { clearTimeout(triviaAuto.timer); triviaAuto = { key: null, timer: null }; }
+      renderTriviaHost(root, data, push);
+    }, 'soft small');
     root.replaceChildren(
       card(
         questionHead(data, cur),
@@ -2116,7 +2159,8 @@
         optionNodes(cur, { mark: (i) => (i === cur.key ? 'ok' : 'dim'), extra: (i) => el('em', { className: 'cnt', textContent: `${count(i)}` }) }),
         cur.note ? el('p', { className: 'center big', textContent: cur.note }) : null,
         el('p', { className: 'center', textContent: gained.length ? `Acertaron: ${gained.map(([n, r]) => `${n} (+${r.pts})`).join(' · ')}` : 'Nadie acertó.' }),
-        el('div', { className: 'center' }, button(last ? '🏆 Ver resultados' : 'Siguiente pregunta ▶', act('next'))),
+        countdown,
+        el('div', { className: 'row' }, button(last ? '🏆 Ver resultados' : 'Siguiente pregunta ▶', act('next')), hold),
       ),
       card(el('h2', { textContent: 'Tabla' }), standingsNode(data, 10)),
     );
@@ -2195,13 +2239,13 @@
       const pick = el('select', {}, el('option', { value: '', textContent: 'Elige a alguien…' }), ...free.map((n) => el('option', { value: n, textContent: n })));
       return card(
         el('h2', { textContent: x.name }),
-        el('p', { className: 'note', textContent: 'Organizador (la lleva con su cuenta y no juega):' }),
+        el('p', { className: 'note', textContent: 'Organizador (la lleva con su cuenta y también puede jugar):' }),
         x.organizers.length
           ? el('ul', {}, ...x.organizers.map((n) => el('li', {}, el('span', { textContent: n }), button('Quitar', act('organizer-set', { p: x.id, name: n, on: false }), 'soft small'))))
           : el('p', { className: 'note', textContent: 'Todavía no tiene.' }),
         el('div', { className: 'row' }, pick, button('Asignar', (e) => { if (pick.value) act('organizer-set', { p: x.id, name: pick.value, on: true })(e); }, 'small')),
         el('p', { className: 'note', textContent: `Jugadores: ${x.players.length}. Toca un nombre para meterlo o sacarlo.` }),
-        el('div', { className: 'chips' }, ...free.map((n) => {
+        el('div', { className: 'chips' }, ...data.registered.map((n) => {
           const inside = x.players.some((m) => plain(m) === plain(n));
           return button(n, act('member-set', { p: x.id, name: n, in: !inside }), 'chip' + (inside ? ' on' : ''));
         })),

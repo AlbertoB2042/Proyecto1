@@ -3,7 +3,7 @@
 // - Registro "trivias": la lista de partidas de trivia (id y nombre).
 // - Un registro por partida ("trivia-<id>"): jugadores, organizadores, puntos y la pregunta en curso.
 // Igual que en Jeopardy: el organizador general crea las partidas y asigna organizador y jugadores; el organizador
-// la lleva con su cuenta y quien organiza no juega.
+// la lleva con su cuenta. A diferencia de Jeopardy, quien organiza también puede jugar.
 import { QUESTIONS } from './trivia-preguntas.mjs';
 
 export const TRIVIA_INDEX = 'trivias';
@@ -161,7 +161,6 @@ export function triviaRoutes({ AppError, transaction, asPerson, cleanName, nameK
       const meta = await partida(store, body);
       return transaction(store, (state) => {
         const key = nameKey(person.name);
-        if (organizes(state, person.name)) throw new AppError(409, 'Quien organiza la trivia no juega en ella.');
         if (!state.members[key]) throw new AppError(403, 'No estás en esta trivia.');
         const q = state.q;
         if (!q || q.status !== 'open') throw new AppError(409, 'Esta pregunta ya se cerró.');
@@ -196,17 +195,14 @@ export function triviaRoutes({ AppError, transaction, asPerson, cleanName, nameK
       return { partidas: await summaries(store), registered: await registered(store) };
     },
 
-    // Quien organiza no juega: al volverse organizador sale de los jugadores.
+    // Quien organiza también puede jugar: volverse organizador no lo saca de los jugadores.
     '/api/admin/trivia/organizer-set': async (store, body) => {
       const known = await knownPerson(store, body.name);
       const meta = await partida(store, body);
       await transaction(store, (state) => {
         const key = nameKey(known);
-        if (body.on) {
-          state.organizers[key] = known;
-          delete state.members[key];
-          delete state.scores[key];
-        } else delete state.organizers[key];
+        if (body.on) state.organizers[key] = known;
+        else delete state.organizers[key];
       }, meta.record);
       return { partidas: await summaries(store), registered: await registered(store) };
     },
@@ -223,7 +219,6 @@ export function triviaRoutes({ AppError, transaction, asPerson, cleanName, nameK
       return admin(store, body, (state) => {
         const key = nameKey(known);
         if (body.in) {
-          if (organizes(state, known)) throw new AppError(409, 'Quien organiza la trivia no juega en ella.');
           state.members[key] = { name: known };
         } else {
           delete state.members[key];
