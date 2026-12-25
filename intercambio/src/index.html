@@ -1235,12 +1235,8 @@
       ));
     }
     if (!me.team) {
-      nodes.push(card(
-        el('h2', { textContent: 'Elige tu equipo' }),
-        data.teams.length
-          ? el('div', { className: 'stack' }, ...data.teams.map((t) => button(t.name, (e) => run(e.target, async () => push(await api('jeopardy/join', { ...session, p: data.id, team: t.id }))), 'soft wide')))
-          : el('p', { className: 'note', textContent: 'El organizador todavía no crea los equipos.' }),
-      ));
+      // Quien está en la partida no elige equipo: se lo da el sorteo.
+      nodes.push(card(el('p', { className: 'center note', textContent: data.sorteo ? 'El sorteo de equipos va en curso. Mira la pantalla.' : 'Todavía no hay sorteo de equipos. Mira la pantalla.' })));
     } else if (!cur) {
       if (!over) nodes.push(card(el('p', { className: 'center note', textContent: 'Esperando la siguiente pregunta. Mira la pantalla.' })));
     } else {

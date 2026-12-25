@@ -262,7 +262,7 @@ test('jeopardy: equipos, ajustes de puntos y reinicio', async () => {
   const { j, play, rojos, azules, join, turnos, state } = await jeopardySetup();
   assert.equal((await join('Carla', rojos.id)).status, 403, 'quien no está asignado a la partida no puede entrar');
   await j('assign', { name: 'carla' });
-  assert.equal((await join('Carla', 'nope')).status, 404);
+  assert.equal((await join('Carla', rojos.id)).status, 409, 'quien está en la partida no elige equipo: se lo da el sorteo');
   assert.equal((await play('join', { name: 'Carla', pin: '0000', team: rojos.id })).status, 401);
   assert.equal((await j('assign', { name: 'Desconocido', team: rojos.id })).status, 404);
   assert.equal((await j('assign', { name: 'carla', team: rojos.id })).players.length, 3);

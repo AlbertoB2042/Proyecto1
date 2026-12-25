@@ -273,9 +273,8 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         store,
         (state) => {
           if (!state.members[nameKey(person.name)]) throw new AppError(403, 'No estás asignado a esta partida.');
-          if (!body.team) throw new AppError(400, 'Elige un equipo.');
-          assign(state, person.name, String(body.team));
-          return view(state, meta);
+          // Quien está en la partida no elige equipo: se lo da el sorteo.
+          throw new AppError(409, 'Los equipos los arma el sorteo.');
         },
         meta.record,
       );
