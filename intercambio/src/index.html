@@ -259,7 +259,9 @@
 (() => {
   const view = document.getElementById('view');
   const msg = document.getElementById('msg');
-  let session = null;   // { name, pin }
+  // Cada módulo pide su propio acceso aunque sea la misma cuenta: entrar a Jeopardy no abre el Intercambio ni al revés.
+  let session = null;      // Jeopardy: { name, pin }
+  let interSession = null; // Intercambio: { name, pin }
   let adminKey = null;
   // El panel del juego lo abre el organizador general (clave) o un organizador del juego (su cuenta).
   // Panel abierto: 'admin' = organizador del hub (clave general: registro, sorteo, equipos y preguntas, sin llevar la partida);
@@ -289,8 +291,8 @@
     if (text) msg.scrollIntoView({ block: 'nearest' });
   }
 
-  // Los errores de la API ya traen un mensaje para la persona; los demás son fallos de la página y se describen aparte.
-  class ApiError extends Error {}
+  // UserError: errores con un mensaje para la persona (de la API o avisos de la página). Los demás son fallos del programa.
+  class UserError extends Error {}
   // Lo que suele significar cada código cuando la respuesta no trae mensaje propio (viene de AWS, no de la app).
   const HTTP_MEANING = {
     400: 'la petición llegó mal formada', 403: 'no tienes permiso para esto', 404: 'esa dirección no existe',
@@ -303,27 +305,27 @@
     try {
       response = await fetch('/api/' + path, { method: 'POST', body: JSON.stringify(data) });
     } catch {
-      throw new ApiError('No hay conexión con el servidor. Revisa el internet e intenta otra vez.');
+      throw new UserError('No hay conexión con el servidor. Revisa el internet e intenta otra vez.');
     }
     const text = await response.text();
     let result = {};
     try { result = text ? JSON.parse(text) : {}; } catch { /* respuesta que no es JSON */ }
     if (!response.ok) {
-      throw new ApiError(result.error
+      throw new UserError(result.error
         || `El servidor respondió ${response.status}: ${HTTP_MEANING[response.status] ?? result.message ?? response.statusText ?? 'error desconocido'}.`);
     }
-    if (text && !Object.keys(result).length && !text.trim().startsWith('{')) throw new ApiError('El servidor mandó una respuesta que no se entiende (no es JSON).');
+    if (text && !Object.keys(result).length && !text.trim().startsWith('{')) throw new UserError('El servidor mandó una respuesta que no se entiende (no es JSON).');
     return result;
   }
   // Texto para mostrar de cualquier error: el de la API tal cual; un fallo de la página dice qué pasó.
-  const errorText = (error) => (error instanceof ApiError ? error.message : `Error en la página: ${error?.message ?? error}`);
+  const errorText = (error) => (error instanceof UserError ? error.message : `Error en la página: ${error?.message ?? error}`);
 
   async function run(control, task) {
     say();
     if (control) control.disabled = true;
     try { await task(); }
     catch (error) {
-      if (!(error instanceof ApiError)) console.error(error);
+      if (!(error instanceof UserError)) console.error(error);
       say(errorText(error), 'error');
     }
     finally { if (control) control.disabled = false; }
@@ -353,7 +355,7 @@
     const open = {
       home: () => showHome(),
       // Si ya entraste, la pantalla de acceso no tiene sentido: se va directo a donde ibas.
-      start: () => (session && !route.register ? { intercambio: goIntercambio, jeopardy: goJeopardy }[route.target]() : showStart(!!route.register, route.target)),
+      start: () => ((route.target === 'jeopardy' ? session : interSession) && !route.register ? { intercambio: goIntercambio, jeopardy: goJeopardy }[route.target]() : showStart(!!route.register, route.target)),
       account: () => goIntercambio(),
       game: () => (route.p ? showGame(route.p, !!route.s) : session ? goJeopardy() : showPartidas()),
       partidas: () => (panel === 'admin' ? showPartidasAdmin() : back()),
@@ -515,7 +517,7 @@
 
   function logout() {
     setAssistant(false);
-    session = adminKey = panel = null;
+    session = interSession = adminKey = panel = null;
     showHome();
   }
 
@@ -526,18 +528,18 @@
     const tile = (icon, title, what, go) => el('button', { type: 'button', className: 'tile', onclick: () => { say(); go(); } },
       el('span', { className: 'icon', textContent: icon }), el('span', { className: 'title', textContent: title }), el('span', { className: 'what', textContent: what }));
     view.replaceChildren(
-      el('p', { className: 'center', textContent: session ? `Hola, ${session.canonical ?? session.name}` : adminKey ? 'Sesión de organizador' : 'Elige a dónde quieres ir' }),
+      el('p', { className: 'center', textContent: (session ?? interSession) ? `Hola, ${(session ?? interSession).canonical ?? (session ?? interSession).name}` : adminKey ? 'Sesión de organizador' : 'Elige a dónde quieres ir' }),
       el('div', { className: 'tiles' },
         tile('🎁', 'Intercambio', 'Regístrate, escribe tu lista de deseos y mira a quién te tocó.', goIntercambio),
         tile('🎲', 'Jeopardy', 'Elige tu equipo y toca el timbre.', goJeopardy),
         tile('⚙️', 'Organizador', 'Sorteo, miembros, equipos y preguntas.', goOrganizador),
       ),
-      ...(session || adminKey ? [el('div', { className: 'center' }, button('Salir', () => { say(); logout(); }, 'link'))] : []),
+      ...(session || interSession || adminKey ? [el('div', { className: 'center' }, button('Salir', () => { say(); logout(); }, 'link'))] : []),
     );
   }
 
   function goIntercambio() {
-    if (session) return run(null, async () => showAccount(await api('login', session)));
+    if (interSession) return run(null, async () => showAccount(await api('login', interSession)));
     showStart(false, 'intercambio');
   }
   const inPartida = (x) => !!session && x.players.some((n) => plain(n) === plain(session.canonical ?? session.name));
@@ -577,10 +579,11 @@
         el('h2', { textContent: register ? 'Regístrate' : why }),
         register ? el('p', { className: 'note', textContent: 'Pon tu nombre como te conoce la familia y anota tu contraseña. Con esta cuenta entras al intercambio y al Jeopardy.' }) : null,
         form([name.node, pin.node, again?.node, wishBlock], register ? 'Registrarme' : 'Entrar', async () => {
-          if (again && again.input.value !== pin.input.value) throw new Error('Las contraseñas no coinciden.');
+          if (again && again.input.value !== pin.input.value) throw new UserError('Las contraseñas no coinciden.');
           const credentials = { name: name.input.value, pin: pin.input.value };
           const data = await api(register ? 'register' : 'login', picker ? { ...credentials, wishes: picker.value() } : credentials);
-          session = credentials;
+          if (target === 'jeopardy') session = credentials;
+          else interSession = credentials;
           restoring = true; // la pantalla de acceso se reemplaza en el historial, para que "atrás" no vuelva a pedirte la contraseña
           if (target === 'jeopardy') goJeopardy();
           else showAccount(data);
@@ -637,7 +640,7 @@
     setMenu('intercambio');
     track({ r: 'account' });
     view.className = 'cols';
-    if (session) session.canonical = data.name;
+    if (interSession) interSession.canonical = data.name;
     const wishes = wishPicker(data.wishes);
     const done = saved ? el('p', { className: 'saved', role: 'status', textContent: '✔ Guardado correctamente' }) : null;
     const result = data.late
@@ -666,12 +669,12 @@
         el('h2', { textContent: 'Tu lista de deseos' }),
         el('p', { className: 'note', textContent: 'Marca lo que te gustaría recibir.' }),
         form(wishes.nodes, 'Guardar lista', async () => {
-          showAccount(await api('wishes', { ...session, wishes: wishes.value() }), true);
+          showAccount(await api('wishes', { ...interSession, wishes: wishes.value() }), true);
         }),
         done,
       ),
       full(el('div', { className: 'center' },
-        button('Actualizar', (e) => run(e.target, async () => showAccount(await api('login', session))), 'link'),
+        button('Actualizar', (e) => run(e.target, async () => showAccount(await api('login', interSession))), 'link'),
         button('Salir', () => { say(); logout(); }, 'link'),
       )),
     );
@@ -709,7 +712,7 @@
       partidasCache = partidas;
     }
     if (!partidasCache.some((x) => x.id === pid)) pid = partidasCache[0]?.id ?? null;
-    if (!pid) throw new Error(panel === 'game' ? 'No organizas ninguna partida.' : 'Todavía no hay partidas.');
+    if (!pid) throw new UserError(panel === 'game' ? 'No organizas ninguna partida.' : 'Todavía no hay partidas.');
   }
   // Selector de partida para el título de cada pantalla (único lugar donde se cambia de partida).
   const partidaPicker = (reopen) => el('select', { className: 'picker', title: 'Cambiar de partida', onchange: (e) => { pid = e.target.value; say(); reopen(); } },
@@ -733,8 +736,8 @@
   }
   // Reduce una foto del celular o la compu a un JPEG chico (cabe en el registro de la partida).
   async function shrinkPhoto(file) {
-    if (!file) throw new ApiError('No elegiste ninguna foto.');
-    const bitmap = await createImageBitmap(file).catch(() => { throw new ApiError('No pude leer esa imagen: el archivo no es una foto o está dañado.'); });
+    if (!file) throw new UserError('No elegiste ninguna foto.');
+    const bitmap = await createImageBitmap(file).catch(() => { throw new UserError('No pude leer esa imagen: el archivo no es una foto o está dañado.'); });
     let width = Math.min(900, bitmap.width);
     let quality = 0.75;
     for (let tries = 0; tries < 12; tries++) {
@@ -744,7 +747,7 @@
       if (url.length <= 90_000) return url;
       if (quality > 0.45) quality -= 0.1; else width = Math.round(width * 0.8);
     }
-    throw new ApiError('La foto es demasiado pesada aun achicándola; prueba con otra.');
+    throw new UserError('La foto es demasiado pesada aun achicándola; prueba con otra.');
   }
   const partidaName = () => partidasCache.find((x) => x.id === pid)?.name ?? '';
 
