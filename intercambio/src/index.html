@@ -181,6 +181,18 @@
   .tres { font-size:clamp(1.4rem, 5vw, 2.2rem); font-weight:700; }
   .tres.good { color:#15803d; } .tres.bad { color:#b91c1c; }
   .tstand strong { white-space:nowrap; }
+  /* Reloj de arena: dos bulbos (triángulos) con arena que baja de uno al otro. */
+  .glass { display:grid; justify-items:center; margin:18px auto; width:170px; }
+  .glass.flip { animation:glass-flip .6s ease-in-out; }
+  @keyframes glass-flip { from { transform:rotate(-180deg); } to { transform:none; } }
+  .glass .cap { width:190px; height:14px; border-radius:6px; background:linear-gradient(#a16207, #78350f); }
+  .glass .bulb { position:relative; width:160px; height:150px; overflow:hidden; background:rgba(94,21,122,.1); }
+  .glass .bulb.top { clip-path:polygon(0 0, 100% 0, 53% 100%, 47% 100%); }
+  .glass .bulb.bottom { clip-path:polygon(47% 0, 53% 0, 100% 100%, 0 100%); }
+  .glass .sand { position:absolute; left:0; right:0; bottom:0; background:linear-gradient(#f2c46d, #d99a3d); }
+  .glass .stream { position:absolute; top:0; bottom:0; left:calc(50% - 2px); width:4px; background:#e0a84f; }
+  .sand-time { font-size:clamp(2rem, 8vw, 3rem); font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .sand-time.over { color:#dc2626; font-size:clamp(1.4rem, 6vw, 2rem); }
   .dice-row { display:flex; flex-wrap:wrap; justify-content:center; gap:14px; margin:16px 0; }
   .dice-row .die { width:100px; height:100px; margin:0; padding:14px; }
   @media (min-width:600px) { .tiles.two { grid-template-columns:repeat(2, minmax(0,1fr)); max-width:640px; margin:0 auto; } }
@@ -381,7 +393,9 @@
     const back = () => (!adminKey && session ? goJeopardy() : goOrganizador());
     const open = {
       home: () => showHome(),
+      utileria: () => showUtileria(),
       dados: () => showDados(),
+      reloj: () => showReloj(),
       // Si ya entraste, la pantalla de acceso no tiene sentido: se va directo a donde ibas.
       start: () => (route.target === 'jeopardy' ? session : route.target === 'trivia' ? triviaSession : interSession) && !route.register ? { intercambio: goIntercambio, jeopardy: goJeopardy, trivia: goTrivia }[route.target]() : showStart(!!route.register, route.target),
       trivia: () => goTrivia(),
@@ -408,7 +422,7 @@
     { id: 'intercambio', text: '🎁 Intercambio', go: () => goIntercambio() },
     { id: 'jeopardy', text: '🎲 Jeopardy', go: () => goJeopardy() },
     { id: 'trivia', text: '🧠 Trivia', go: () => goTrivia() },
-    { id: 'dados', text: '⚅ Dados', go: () => showDados() },
+    { id: 'utileria', text: '🧰 Utilería', go: () => showUtileria() },
     { id: 'organizador', text: '⚙️ Organizador', go: () => goOrganizador() },
   ];
   const header = document.querySelector('header');
@@ -567,7 +581,7 @@
         tile('🎁', 'Intercambio', 'Regístrate, escribe tu lista de deseos y mira a quién te tocó.', goIntercambio),
         tile('🎲', 'Jeopardy', 'Elige tu equipo y toca el timbre.', goJeopardy),
         tile('🧠', 'Trivia', 'Contesta en tu celular: gana quien acierta más rápido.', goTrivia),
-        tile('⚅', 'Dados', 'Tira dados, sin entrar con tu cuenta.', showDados),
+        tile('🧰', 'Utilería', 'Dados y reloj de arena, sin entrar con tu cuenta.', showUtileria),
         tile('⚙️', 'Organizador', 'Sorteo, miembros, equipos y preguntas.', goOrganizador),
       ),
       ...(session || interSession || triviaSession || adminKey ? [el('div', { className: 'center' }, button('Salir', () => { say(); logout(); }, 'link'))] : []),
@@ -597,7 +611,7 @@
   let diceCount = 2;
   function showDados() {
     leave();
-    setMenu('dados');
+    setMenu('utileria');
     track({ r: 'dados' });
     view.className = 'narrow';
     const row = el('div', { className: 'dice-row' });
@@ -642,7 +656,102 @@
         total,
         roll,
       ),
+      el('div', { className: 'center' }, button('Volver', () => { say(); showUtileria(); }, 'link')),
+    );
+  }
+
+  // Utilería: herramientas sueltas para jugar en familia (no piden cuenta ni usan el servidor).
+  function showUtileria() {
+    leave();
+    setMenu('utileria');
+    track({ r: 'utileria' });
+    view.className = '';
+    const tile = (icon, title, what, go) => el('button', { type: 'button', className: 'tile', onclick: () => { say(); go(); } },
+      el('span', { className: 'icon', textContent: icon }), el('span', { className: 'title', textContent: title }), el('span', { className: 'what', textContent: what }));
+    view.replaceChildren(
+      el('h2', { className: 'center', textContent: '🧰 Utilería' }),
+      el('div', { className: 'tiles two' },
+        tile('⚅', 'Dados', 'Tira de 1 a 6 dados.', showDados),
+        tile('⏳', 'Reloj de arena', 'Cuenta el tiempo y suena al terminar.', showReloj),
+      ),
       el('div', { className: 'center' }, button('Volver', () => { say(); showHome(); }, 'link')),
+    );
+  }
+
+  // Reloj de arena: la arena pasa de arriba abajo en el tiempo elegido y al final suena una campanita.
+  let sandSeconds = 60;
+  function showReloj() {
+    leave();
+    setMenu('utileria');
+    track({ r: 'reloj' });
+    view.className = 'narrow';
+    let total = sandSeconds * 1000;
+    let left = total; // ms que faltan
+    let endAt = null; // corriendo: cuándo se acaba; en pausa: null
+    let audio = null;
+    const topSand = el('div', { className: 'sand' });
+    const bottomSand = el('div', { className: 'sand' });
+    const stream = el('div', { className: 'stream' });
+    const glass = el('div', { className: 'glass', role: 'img', ariaLabel: 'Reloj de arena' },
+      el('div', { className: 'cap' }), el('div', { className: 'bulb top' }, topSand), el('div', { className: 'bulb bottom' }, bottomSand, stream), el('div', { className: 'cap' }));
+    const clock = el('p', { className: 'center sand-time' });
+    const fmt = (ms) => { const sec = Math.ceil(ms / 1000); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+    const pause = button('⏸ Pausa', () => {
+      if (endAt) { left = Math.max(0, endAt - Date.now()); endAt = null; } else if (left > 0) endAt = Date.now() + left;
+      paint();
+    }, 'soft');
+    const flip = button('⏳ Voltear', () => {
+      try { audio ??= new AudioContext(); audio.resume(); } catch { /* sin sonido */ }
+      total = sandSeconds * 1000;
+      left = total;
+      endAt = Date.now() + total;
+      glass.classList.remove('flip');
+      void glass.offsetWidth; // vuelve a correr la animación de voltear
+      glass.classList.add('flip');
+      paint();
+    });
+    const length = el('select', { ariaLabel: 'Duración', onchange: () => { sandSeconds = Number(length.value); total = left = sandSeconds * 1000; endAt = null; paint(); } },
+      ...[[15, '15 segundos'], [30, '30 segundos'], [60, '1 minuto'], [90, '1 minuto y medio'], [120, '2 minutos'], [180, '3 minutos'], [300, '5 minutos']].map(([n, t]) => el('option', { value: String(n), textContent: t, selected: n === sandSeconds })));
+    // Campanita de tres golpes al acabarse la arena (sin archivo, con WebAudio).
+    const ring = () => {
+      if (!audio) return;
+      [0, 0.35, 0.7].forEach((at) => {
+        const t = audio.currentTime + at;
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.3, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+        osc.connect(gain).connect(audio.destination);
+        osc.start(t);
+        osc.stop(t + 0.32);
+      });
+    };
+    function paint() {
+      if (endAt) left = Math.max(0, endAt - Date.now());
+      if (endAt && left === 0) { endAt = null; ring(); }
+      const share = total ? left / total : 0;
+      topSand.style.height = `${share * 100}%`;
+      bottomSand.style.height = `${(1 - share) * 100}%`;
+      stream.hidden = !endAt || left === 0;
+      clock.textContent = left === 0 ? '¡Se acabó el tiempo!' : fmt(left);
+      clock.classList.toggle('over', left === 0);
+      pause.textContent = endAt ? '⏸ Pausa' : '▶ Seguir';
+      pause.disabled = left === 0 || left === total && !endAt;
+      length.disabled = !!endAt;
+    }
+    const id = setInterval(() => { if (!glass.isConnected) clearInterval(id); else if (endAt) paint(); }, 100);
+    paint();
+    view.replaceChildren(
+      card(
+        el('h2', { className: 'center', textContent: '⏳ Reloj de arena' }),
+        el('div', { className: 'center' }, length),
+        glass,
+        clock,
+        el('div', { className: 'row' }, flip, pause),
+      ),
+      el('div', { className: 'center' }, button('Volver', () => { say(); showUtileria(); }, 'link')),
     );
   }
 
