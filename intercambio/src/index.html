@@ -587,6 +587,8 @@
           if (again && again.input.value !== pin.input.value) throw new UserError('Las contraseñas no coinciden.');
           const credentials = { name: name.input.value, pin: pin.input.value };
           const data = await api(register ? 'register' : 'login', picker ? { ...credentials, wishes: picker.value() } : credentials);
+          // Se entra con solo una parte del nombre ("Alberto"); el juego reconoce a la persona por su nombre completo.
+          credentials.canonical = data.name;
           if (target === 'jeopardy') session = credentials;
           else interSession = credentials;
           restoring = true; // la pantalla de acceso se reemplaza en el historial, para que "atrás" no vuelva a pedirte la contraseña
