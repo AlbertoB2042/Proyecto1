@@ -244,7 +244,12 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
     if (!state.organizers?.[nameKey(person.name)]) throw new AppError(403, 'No organizas esta partida.');
   };
 
+  // Quien organiza una partida no juega en ella: no tiene equipo, no toca el timbre ni tira el dado.
+  const NOT_PLAYER = 'Quien organiza la partida no juega en ella.';
+  const organizes = (state, name) => !!state.organizers?.[nameKey(name)];
+
   const assign = (state, name, team) => {
+    if (team && organizes(state, name)) throw new AppError(409, NOT_PLAYER);
     if (team && !teamOf(state, team)) throw new AppError(404, 'Ese equipo no existe.');
     if (state.current && state.current.status !== 'done') {
       throw new AppError(409, 'Espera a que termine la pregunta para cambiar de equipo.');
@@ -306,6 +311,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
           const cur = state.current;
           if (cur?.status === 'answering') throw new AppError(409, `${cur.buzz.name} se adelantó.`);
           if (cur?.status !== 'open') throw new AppError(409, 'El timbre todavía no está abierto.');
+          if (organizes(state, person.name)) throw new AppError(409, NOT_PLAYER);
           const member = state.members[nameKey(person.name)];
           if (!member?.team) throw new AppError(409, 'Primero elige tu equipo.');
           if (cur.locked.includes(member.team)) throw new AppError(409, 'Tu equipo ya falló en esta pregunta.');
@@ -382,6 +388,14 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
       const known = await knownMember(store, body.name);
       await admin(store, body, (state) => {
         const organizers = (state.organizers ??= {});
+        const member = state.members[nameKey(known)];
+        if (body.on === true && member?.team) {
+          // Al volverse organizador deja de jugar: sale de su equipo (y de tirar el dado, si lo iban a hacer por él).
+          if (state.turno?.order) throw new AppError(409, `${known} ya está jugando en un equipo y la partida ya empezó.`);
+          if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
+          if (state.turno?.reps?.[member.team] === member.name) delete state.turno.reps[member.team];
+          member.team = null;
+        }
         if (body.on === true) organizers[nameKey(known)] = known;
         else delete organizers[nameKey(known)];
       });
@@ -530,7 +544,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         if (state.current && state.current.status !== 'done') throw new AppError(409, 'Espera a que termine la pregunta.');
         const bombos = new Map();
         for (const member of Object.values(state.members)) {
-          if (!member.group) continue;
+          if (!member.group || organizes(state, member.name)) continue; // los organizadores no entran a la tómbola
           if (!bombos.has(member.group)) bombos.set(member.group, []);
           bombos.get(member.group).push(member.name);
         }
@@ -597,6 +611,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         const teams = names.map((name, i) => ({ id: state.teams[i]?.id ?? `t${state.nextTeam++}`, name, score: 0 }));
         for (const [person, index] of Object.entries(assign)) {
           if (!state.members[nameKey(person)]) throw new AppError(404, `${person} no está en esta partida.`);
+          if (organizes(state, person)) throw new AppError(409, `${person}: ${NOT_PLAYER.toLowerCase()}`);
           if (!Number.isInteger(index) || index < 0 || index >= teams.length) throw new AppError(400, 'Equipo inválido.');
         }
         state.teams = teams;
@@ -688,6 +703,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         if (t.slots) throw new AppError(409, 'Ya están los dados: reinícialos para cambiar a alguien.');
         if (!teamOf(state, body.team)) throw new AppError(404, 'Ese equipo no existe.');
         const member = state.members[nameKey(String(body.name ?? ''))];
+        if (member && organizes(state, member.name)) throw new AppError(409, NOT_PLAYER);
         if (!member || member.team !== body.team) throw new AppError(409, 'Esa persona no está en ese equipo.');
         if (t.reps[body.team] === member.name) delete t.reps[body.team];
         else t.reps[body.team] = member.name;
@@ -729,6 +745,7 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
         (state) => {
           const t = state.turno;
           const member = state.members[nameKey(person.name)];
+          if (organizes(state, person.name)) throw new AppError(409, NOT_PLAYER);
           if (!t?.rolling?.length) throw new AppError(409, 'Todavía no se tiran los dados.');
           const team = member?.team;
           if (!team || t.reps[team] !== member.name) throw new AppError(409, 'Solo tira quien representa a su equipo.');
@@ -748,6 +765,27 @@ export function jeopardyRoutes({ AppError, transaction, asPerson, cleanName, nam
             t.rolling = t.slots.filter((slot) => slot.length > 1).flat();
             if (!t.rolling.length) { t.order = t.slots.flat(); t.i = 0; }
           }
+          return view(state, meta);
+        },
+        meta.record,
+      );
+    },
+
+    // Quien representa a su equipo en los dados le puede cambiar el nombre desde su celular, mientras no haya orden de turnos.
+    '/api/jeopardy/team-rename': async (store, body) => {
+      const person = await asPerson(store, body);
+      const name = cleanName(body.team);
+      const meta = await partida(store, body);
+      return transaction(
+        store,
+        (state) => {
+          const member = state.members[nameKey(person.name)];
+          const team = teamOf(state, member?.team);
+          if (organizes(state, person.name)) throw new AppError(409, NOT_PLAYER);
+          if (!team || state.turno?.reps?.[team.id] !== member.name) throw new AppError(409, 'Solo quien tira el dado por su equipo le cambia el nombre.');
+          if (state.turno.order) throw new AppError(409, 'La partida ya empezó.');
+          if (state.teams.some((t) => t.id !== team.id && nameKey(t.name) === nameKey(name))) throw new AppError(409, 'Ya hay un equipo con ese nombre.');
+          team.name = name;
           return view(state, meta);
         },
         meta.record,

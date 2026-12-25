@@ -279,6 +279,33 @@ routes['/api/register'] = async (store, body) => {
   return person;
 };
 
+// Qué se intentaba hacer, para que un error inesperado diga en qué acción falló (y no un «algo falló» genérico).
+const ACTIONS = {
+  register: 'registrarte', login: 'entrar', wishes: 'guardar tu lista de deseos',
+  'admin/list': 'ver el registro', 'admin/expect': 'agregar personas esperadas', 'admin/unexpect': 'quitar una persona esperada',
+  'admin/draw': 'hacer el sorteo del intercambio', 'admin/undo': 'anular el sorteo', 'admin/remove': 'quitar a una persona',
+  'admin/reset-pin': 'cambiar una contraseña',
+  'jeopardy/list': 'ver las partidas', 'jeopardy/me': 'revisar tu cuenta', 'jeopardy/state': 'actualizar la partida',
+  'jeopardy/join': 'unirte a un equipo', 'jeopardy/buzz': 'tocar el timbre', 'jeopardy/react': 'mandar una reacción',
+  'jeopardy/turn-roll': 'tirar el dado', 'jeopardy/team-rename': 'cambiar el nombre del equipo',
+  'admin/jeopardy/partidas': 'ver las partidas', 'admin/jeopardy/partida-create': 'crear la partida',
+  'admin/jeopardy/partida-rename': 'renombrar la partida', 'admin/jeopardy/partida-delete': 'borrar la partida',
+  'admin/jeopardy/organizer-set': 'cambiar los organizadores', 'admin/jeopardy/member-add': 'agregar personas',
+  'admin/jeopardy/member-remove': 'quitar a una persona', 'admin/jeopardy/state': 'actualizar la partida',
+  'admin/jeopardy/save-board': 'guardar las preguntas', 'admin/jeopardy/team-add': 'agregar un equipo',
+  'admin/jeopardy/team-rename': 'cambiar el nombre del equipo', 'admin/jeopardy/team-remove': 'quitar un equipo',
+  'admin/jeopardy/assign': 'asignar a una persona', 'admin/jeopardy/group-set': 'cambiar el grupo de una persona',
+  'admin/jeopardy/teams-random': 'repartir los equipos al azar', 'admin/jeopardy/teams-set': 'armar los equipos',
+  'admin/jeopardy/sorteo-start': 'preparar el sorteo de equipos', 'admin/jeopardy/sorteo-next': 'sacar un nombre de la tómbola',
+  'admin/jeopardy/sorteo-end': 'terminar el sorteo de equipos', 'admin/jeopardy/pick': 'escoger la pregunta',
+  'admin/jeopardy/open': 'abrir el timbre', 'admin/jeopardy/reveal': 'mostrar la respuesta', 'admin/jeopardy/judge': 'calificar la respuesta',
+  'admin/jeopardy/award': 'marcar si acertó o falló', 'admin/jeopardy/close': 'cerrar la pregunta', 'admin/jeopardy/score': 'ajustar los puntos',
+  'admin/jeopardy/reset': 'reiniciar la partida', 'admin/jeopardy/assistant-ping': 'conectar el Asistente',
+  'admin/jeopardy/timer-set': 'cambiar la duración de la cuenta', 'admin/jeopardy/timer-start': 'iniciar la cuenta',
+  'admin/jeopardy/turn-rep': 'elegir quién tira el dado', 'admin/jeopardy/turn-start': 'empezar los dados',
+  'admin/jeopardy/turn-reset': 'repetir los dados', 'admin/jeopardy/turn-next': 'pasar el turno',
+};
+
 const SECURITY_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
@@ -303,12 +330,12 @@ export function createApp({ store, adminKey }) {
         return { ...out, headers: { ...out.headers, 'cache-control': 'public, max-age=86400' }, isBase64Encoded: true };
       }
       const route = method === 'POST' && Object.hasOwn(routes, path) ? routes[path] : null;
-      if (!route) return json(404, { error: 'No encontrado.' });
+      if (!route) return json(404, { error: `No existe la acción ${method} ${path}.` });
       let data;
       try {
         data = JSON.parse(body || '{}') ?? {};
       } catch {
-        throw new AppError(400, 'Petición inválida.');
+        throw new AppError(400, 'La petición llegó mal formada (no es JSON válido).');
       }
       if (path.startsWith('/api/admin/')) {
         // El panel del juego también lo puede usar un organizador del juego con su cuenta (nombre y contraseña).
@@ -319,8 +346,10 @@ export function createApp({ store, adminKey }) {
       return json(200, await route(store, data));
     } catch (error) {
       if (error instanceof AppError) return json(error.status, { error: error.message });
-      console.error(error);
-      return json(500, { error: 'Algo falló. Intenta de nuevo.' });
+      console.error(path, error);
+      // Error inesperado (un fallo del programa o de la base de datos): se dice qué se intentaba y la causa técnica.
+      const action = ACTIONS[path.replace(/^\/api\//, '')] ?? path;
+      return json(500, { error: `Error del servidor al ${action}: ${error?.message ?? error}` });
     }
   };
 }

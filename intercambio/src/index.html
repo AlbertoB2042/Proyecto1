@@ -100,9 +100,11 @@
   .nm.pick:hover { text-decoration:underline; }
   .nm.rep { outline:2px solid #f5b301; outline-offset:1px; border-radius:6px; padding:0 3px; background:#fff8e1; color:var(--text); font-weight:600; }
   .turn-now { text-align:center; font-size:clamp(1.5rem, 2.6vw, 2.4rem); font-weight:700; color:var(--accent); line-height:1.2; }
-  .die { width:130px; height:130px; margin:8px auto; display:grid; place-items:center; font-size:4.5rem; font-weight:700; line-height:1; color:var(--accent); background:#fff; border:4px solid var(--violet); border-radius:24px; box-shadow:0 8px 24px rgba(94,21,122,.25); }
-  .die.roll { animation:tumble .3s linear infinite; }
-  @keyframes tumble { to { transform:rotate(360deg); } }
+  /* Dado de puntitos: rejilla de 3×3 y cada cara enciende sus casillas, como un dado de verdad. */
+  .die { width:130px; height:130px; margin:8px auto; padding:18px; display:grid; grid-template:repeat(3, 1fr) / repeat(3, 1fr); gap:6px; background:linear-gradient(145deg, #fff, #ece7f3); border:3px solid #d8cfe6; border-radius:24px; box-shadow:0 10px 24px rgba(94,21,122,.25), inset 0 -6px 0 rgba(0,0,0,.06); transition:transform .12s ease-out; }
+  .die i { border-radius:50%; }
+  .die i.on { background:radial-gradient(circle at 35% 35%, #4b5563, #111827); box-shadow:inset 0 -2px 2px rgba(0,0,0,.4); }
+  .die.idle { opacity:.45; }
   #timer-pill { display:none; }
   body.host #timer-pill, body.assist #timer-pill { display:block; position:fixed; bottom:10px; right:250px; z-index:20; padding:6px 12px; font-size:.85rem; font-weight:600; opacity:.55; border-radius:999px; width:auto; background:var(--card); border:1px solid var(--line); }
   body.assist #timer-pill { right:12px; }
@@ -133,10 +135,20 @@
   .sorteo-team li.fresh { color:var(--accent); animation:pop .6s ease-out; }
   @keyframes pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
   .draw-pop { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:rgba(30,20,50,.55); pointer-events:none; }
-  .draw-ball { display:grid; gap:6px; padding:44px 56px; text-align:center; color:#fff; background:linear-gradient(135deg, var(--violet), var(--violet-hover)); border-radius:50%; aspect-ratio:1; align-content:center; min-width:min(70vw, 420px); animation:drop .8s cubic-bezier(.2,1.4,.4,1); }
-  .draw-ball strong { font-size:clamp(1.8rem, 5vw, 3.6rem); line-height:1.1; }
-  .draw-ball span { font-size:clamp(1.2rem, 3vw, 2.2rem); opacity:.9; }
-  @keyframes drop { from { transform:translateY(-60vh) scale(.4); opacity:0; } to { transform:none; opacity:1; } }
+  /* Sale una bola de la tómbola, se abre en dos y de adentro sale un papel con el nombre y su equipo. */
+  .capsule { position:relative; width:min(55vw, 230px); aspect-ratio:1; animation:ball-in .5s ease-out both, ball-shake .4s .55s ease-in-out; }
+  .capsule .half { position:absolute; left:0; z-index:1; width:100%; height:50%; background:linear-gradient(135deg, var(--violet), var(--violet-hover)); box-shadow:inset -10px -8px 0 rgba(0,0,0,.18); }
+  .capsule .top { top:0; border-radius:999px 999px 0 0; border-bottom:4px solid rgba(255,255,255,.85); animation:open-top .55s 1s ease-in forwards; }
+  .capsule .bottom { bottom:0; border-radius:0 0 999px 999px; animation:open-bottom .55s 1s ease-in forwards; }
+  .paper { position:absolute; left:50%; top:50%; z-index:0; display:grid; gap:6px; min-width:min(80vw, 440px); padding:26px 30px; text-align:center; color:#1e293b; background:#fffdf5; border-radius:6px; box-shadow:0 14px 34px rgba(0,0,0,.35); opacity:0; transform:translate(-50%, -50%) scale(.2, .05); animation:paper-out .7s 1.15s cubic-bezier(.2, .8, .2, 1) forwards; }
+  .paper strong { font-size:clamp(1.8rem, 5vw, 3.4rem); line-height:1.1; }
+  .paper span { font-size:clamp(1.1rem, 3vw, 2rem); color:var(--accent); font-weight:600; }
+  @keyframes ball-in { from { transform:scale(.3); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes ball-shake { 25% { transform:rotate(-8deg); } 75% { transform:rotate(8deg); } }
+  @keyframes open-top { to { transform:translate(-35%, -80%) rotate(-40deg); opacity:0; } }
+  @keyframes open-bottom { to { transform:translate(30%, 80%) rotate(30deg); opacity:0; } }
+  @keyframes paper-out { 0% { opacity:0; transform:translate(-50%, -50%) scale(.2, .05); } 55% { opacity:1; transform:translate(-50%, -58%) scale(1, .15); } 100% { opacity:1; transform:translate(-50%, -50%) scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .capsule, .capsule .half { animation:none; } .capsule .half { display:none; } .paper { animation:none; opacity:1; transform:translate(-50%, -50%); } }
   .names { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin:8px 0; }
   input.count { width:90px; }
   ul.bombos li { padding:6px 0; }
@@ -208,7 +220,7 @@
   .results .winner { margin:0 0 14px; text-align:center; font-weight:600; font-size:clamp(1rem, 2.6vw, 1.5rem); }
   .podium { display:flex; align-items:flex-end; justify-content:center; gap:10px; height:clamp(300px, 58vh, 500px); }
   .pillar { flex:1 1 0; max-width:240px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 8px; border-radius:14px 14px 0 0; text-align:center; color:#1e293b; box-shadow:0 6px 16px rgba(0,0,0,.18); }
-  .pillar.rise { animation:rise .9s ease-out both; transform-origin:bottom; }
+  .pillar.rise { animation:pillar-up .9s ease-out both; transform-origin:bottom; }
   .pillar .medal { font-size:clamp(2rem, 6vw, 3.6rem); line-height:1; }
   .pillar .tname { font-weight:700; font-size:clamp(1rem, 2.8vw, 1.9rem); overflow-wrap:anywhere; }
   .pillar .tpts { font-weight:700; font-size:clamp(.9rem, 2.2vw, 1.4rem); opacity:.85; }
@@ -217,7 +229,7 @@
   .pillar.p3 { height:66%; background:linear-gradient(#fdba74, #c2763a); }
   .pillar .tmembers { margin:4px 0 0; font-weight:600; font-size:clamp(.75rem, 1.7vw, 1.15rem); line-height:1.35; overflow-wrap:anywhere; }
   .rest { margin:12px 0 0; text-align:center; }
-  @keyframes rise { from { transform:scaleY(.05); opacity:0; } to { transform:scaleY(1); opacity:1; } }
+  @keyframes pillar-up { from { transform:scaleY(.05); opacity:0; } to { transform:scaleY(1); opacity:1; } }
   .confetti { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:30; }
   .confetti i { position:absolute; top:-5vh; width:10px; height:16px; opacity:.9; animation:fall linear infinite; }
   @keyframes fall { to { transform:translateY(112vh) rotate(720deg); } }
@@ -279,18 +291,43 @@
     if (text) msg.scrollIntoView({ block: 'nearest' });
   }
 
+  // Los errores de la API ya traen un mensaje para la persona; los demás son fallos de la página y se describen aparte.
+  class ApiError extends Error {}
+  // Lo que suele significar cada código cuando la respuesta no trae mensaje propio (viene de AWS, no de la app).
+  const HTTP_MEANING = {
+    400: 'la petición llegó mal formada', 403: 'no tienes permiso para esto', 404: 'esa dirección no existe',
+    413: 'lo que mandaste es demasiado grande (por ejemplo, una foto muy pesada)', 429: 'demasiadas peticiones seguidas; espera unos segundos',
+    500: 'el servidor tuvo un error interno', 502: 'el servidor tuvo un error interno', 503: 'el servidor no está disponible en este momento',
+    504: 'el servidor tardó demasiado en responder',
+  };
   async function api(path, data) {
-    const response = await fetch('/api/' + path, { method: 'POST', body: JSON.stringify(data) });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || 'Algo falló. Intenta de nuevo.');
+    let response;
+    try {
+      response = await fetch('/api/' + path, { method: 'POST', body: JSON.stringify(data) });
+    } catch {
+      throw new ApiError('No hay conexión con el servidor. Revisa el internet e intenta otra vez.');
+    }
+    const text = await response.text();
+    let result = {};
+    try { result = text ? JSON.parse(text) : {}; } catch { /* respuesta que no es JSON */ }
+    if (!response.ok) {
+      throw new ApiError(result.error
+        || `El servidor respondió ${response.status}: ${HTTP_MEANING[response.status] ?? result.message ?? response.statusText ?? 'error desconocido'}.`);
+    }
+    if (text && !Object.keys(result).length && !text.trim().startsWith('{')) throw new ApiError('El servidor mandó una respuesta que no se entiende (no es JSON).');
     return result;
   }
+  // Texto para mostrar de cualquier error: el de la API tal cual; un fallo de la página dice qué pasó.
+  const errorText = (error) => (error instanceof ApiError ? error.message : `Error en la página: ${error?.message ?? error}`);
 
   async function run(control, task) {
     say();
     if (control) control.disabled = true;
     try { await task(); }
-    catch (error) { say(error instanceof TypeError ? 'No hay conexión.' : error.message, 'error'); }
+    catch (error) {
+      if (!(error instanceof ApiError)) console.error(error);
+      say(errorText(error), 'error');
+    }
     finally { if (control) control.disabled = false; }
   }
 
@@ -349,7 +386,7 @@
 
   // Cuenta regresiva de la pregunta. La duración (10, 20, 30 s o 1 min) solo se cambia en la píldora de abajo.
   const timerPill = document.getElementById('timer-pill');
-  timerPill.onchange = () => api('admin/jeopardy/timer-set', { ...hostAuth(), seconds: Number(timerPill.value) }).catch((error) => say(error.message, 'error'));
+  timerPill.onchange = () => api('admin/jeopardy/timer-set', { ...hostAuth(), seconds: Number(timerPill.value) }).catch((error) => say(errorText(error), 'error'));
   const syncTimerPill = (data) => { if (document.activeElement !== timerPill) timerPill.value = String(data.timerSeconds ?? 30); };
   // Reloj que corre solo con lo que falta (ms) que dijo el servidor; se corrige en cada actualización.
   function timerNode(cur) {
@@ -506,6 +543,7 @@
     showStart(false, 'intercambio');
   }
   const inPartida = (x) => !!session && x.players.some((n) => plain(n) === plain(session.canonical ?? session.name));
+  const organizesList = (x) => !!session && (x.organizers ?? []).some((n) => plain(n) === plain(session.canonical ?? session.name));
   // Con una sola partida asignada se entra directo; con varias (o ninguna) se elige.
   function goJeopardy() {
     if (!session) return showStart(false, 'jeopardy');
@@ -697,8 +735,8 @@
   }
   // Reduce una foto del celular o la compu a un JPEG chico (cabe en el registro de la partida).
   async function shrinkPhoto(file) {
-    if (!file) throw new Error('No elegiste ninguna foto.');
-    const bitmap = await createImageBitmap(file).catch(() => { throw new Error('No pude leer esa imagen.'); });
+    if (!file) throw new ApiError('No elegiste ninguna foto.');
+    const bitmap = await createImageBitmap(file).catch(() => { throw new ApiError('No pude leer esa imagen: el archivo no es una foto o está dañado.'); });
     let width = Math.min(900, bitmap.width);
     let quality = 0.75;
     for (let tries = 0; tries < 12; tries++) {
@@ -708,7 +746,7 @@
       if (url.length <= 90_000) return url;
       if (quality > 0.45) quality -= 0.1; else width = Math.round(width * 0.8);
     }
-    throw new Error('La foto es demasiado pesada; prueba con otra.');
+    throw new ApiError('La foto es demasiado pesada aun achicándola; prueba con otra.');
   }
   const partidaName = () => partidasCache.find((x) => x.id === pid)?.name ?? '';
 
@@ -899,6 +937,16 @@
   }
 
   // Pregunta el estado cada 2 segundos y solo vuelve a dibujar si algo cambió. Devuelve `push` para dibujar al instante.
+  // Casillas encendidas de la rejilla de 3×3 (0 arriba a la izquierda … 8 abajo a la derecha) para cada cara.
+  const PIPS = { 1: [4], 2: [2, 6], 3: [2, 4, 6], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  const setDie = (node, n) => [...node.children].forEach((pip, i) => pip.classList.toggle('on', PIPS[n].includes(i)));
+  function dieNode(n) {
+    const node = el('div', { className: 'die', role: 'img' }, ...Array.from({ length: 9 }, () => el('i')));
+    setDie(node, n);
+    node.ariaLabel = `Dado: ${n}`;
+    return node;
+  }
+  let dieRolling = false; // mientras gira el dado no se redibuja, para no mostrar el resultado antes de tiempo
   function startPoll(load, render) {
     stopPoll();
     let busy = false;
@@ -909,9 +957,11 @@
       busy = true;
       try {
         const data = await load();
+        // Mientras alguien escribe un nombre no se redibuja (se le borraría lo escrito); se pone al día al terminar.
+        if (document.activeElement?.closest('.inline-edit') || dieRolling) return; // tampoco mientras gira el dado
         if (JSON.stringify(data) !== last) push(data);
       } catch (error) {
-        if (!last) say(error instanceof TypeError ? 'No hay conexión.' : error.message, 'error');
+        if (!last) say(errorText(error), 'error');
       } finally { busy = false; }
     };
     tickNow = tick;
@@ -1078,7 +1128,8 @@
     const line = (x) => card(
       el('h2', { textContent: x.name }),
       el('p', { className: 'note', textContent: `${x.teams} equipos · ${x.players.length} jugadores` }),
-      inPartida(x) ? button('Entrar a jugar', () => { say(); showGame(x.id); }, 'wide') : null,
+      // Quien organiza la partida no juega en ella.
+      inPartida(x) && !organizesList(x) ? button('Entrar a jugar', () => { say(); showGame(x.id); }, 'wide') : null,
       button('Ver el tablero en pantalla', () => { say(); showGame(x.id, true); }, 'wide soft'),
     );
     view.className = 'narrow';
@@ -1140,20 +1191,44 @@
     // Celular del jugador: marcador, equipo y timbre.
     const over = finished(data);
     const nodes = over ? [title, podiumNode(data), scoreboard(data, me.team)] : [title, scoreboard(data, me.team), turnCard(data)];
-    // Quien representa a su equipo en los dados ve el botón para lanzar.
+    // Quien representa a su equipo en los dados ve el botón para lanzar y puede cambiarle el nombre a su equipo.
     const dice = data.turno;
+    const myTeam = data.teams.find((t) => t.id === me.team);
+    const head = myTeam && el('div', { className: 'row' }, el('strong', { className: 'big', textContent: myTeam.name }),
+      button('✎ Cambiar nombre', () => editName(head, myTeam.name, (next, ok) => run(ok, async () => push(await api('jeopardy/team-rename', { ...session, p: data.id, team: next })))), 'soft small'));
+    if (myTeam && dice?.reps?.[me.team] === me.name && !dice.order && !dice.rolling?.length) {
+      nodes.push(card(
+        el('h2', { className: 'center', textContent: 'Tu equipo te eligió para tirar el dado' }),
+        head,
+        el('p', { className: 'center note', textContent: 'Espera a que empiecen los dados. Mientras, puedes cambiarle el nombre a tu equipo.' }),
+      ));
+    }
     if (me.team && dice?.rolling?.includes(me.team) && dice.reps?.[me.team] === me.name) {
       const mineRoll = dice.rolls?.[me.team];
       const again = mineRoll === undefined && dice.last?.[me.team] !== undefined;
-      const face = el('div', { className: 'die', textContent: String(mineRoll ?? dice.last?.[me.team] ?? '🎲') });
+      const shown = mineRoll ?? dice.last?.[me.team];
+      const face = dieNode(shown ?? 5);
+      if (shown === undefined) face.classList.add('idle'); // todavía no tira: dado de muestra, apagado
       const throwDie = button('🎲 Lanzar dado', (e) => run(e.target, async () => {
-        face.classList.add('roll');
-        const spin = setInterval(() => { face.textContent = String(1 + Math.floor(Math.random() * 6)); }, 80);
-        try { const [next] = await Promise.all([api('jeopardy/turn-roll', { ...session, p: data.id }), new Promise((r) => setTimeout(r, 1000))]); push(next); }
-        finally { clearInterval(spin); face.classList.remove('roll'); }
+        // El dado gira unos 3 segundos: cambia rápido al principio y se va frenando hasta caer en el resultado.
+        const ROLL_MS = 3000;
+        const started = Date.now();
+        let spin = null;
+        // En cada salto cambia de cara y se ladea un poco, como si rebotara en la mesa.
+        const step = () => {
+          setDie(face, 1 + Math.floor(Math.random() * 6));
+          face.style.transform = `rotate(${Math.round(Math.random() * 50 - 25)}deg) translate(${Math.round(Math.random() * 10 - 5)}px, ${Math.round(Math.random() * 8 - 4)}px)`;
+          spin = setTimeout(step, 60 + 300 * ((Date.now() - started) / ROLL_MS) ** 2);
+        };
+        face.classList.remove('idle');
+        dieRolling = true;
+        step();
+        try { const [next] = await Promise.all([api('jeopardy/turn-roll', { ...session, p: data.id }), new Promise((r) => setTimeout(r, ROLL_MS))]); push(next); }
+        finally { dieRolling = false; clearTimeout(spin); face.style.transform = ''; }
       }), 'buzz');
       nodes.push(card(
         el('h2', { className: 'center', textContent: again ? '¡Empate! Vuelve a tirar' : 'Tu equipo te eligió' }),
+        head,
         face,
         mineRoll === undefined ? throwDie : el('p', { className: 'center big', textContent: `Sacaste ${mineRoll}. Espera a los demás.` }),
       ));
@@ -1214,7 +1289,6 @@
     tictac.wake();
     if (!assistantOn) music.start(); // en el celular del Asistente no suena
     shell('partida').replaceChildren(el('h2', {}, 'Partida: ', partidaPicker(showHost)), content, el('div', { className: 'center' },
-      button('Ver como jugador', () => { say(); showPartidas(); }, 'link'),
       button('Reiniciar partida', (e) => {
         if (confirm('Los puntos vuelven a 0, todas las preguntas quedan disponibles y se borra el orden de turnos (se pueden cambiar los equipos y hay que volver a tirar los dados). ¿Reiniciar?')) run(e.target, async () => { await api('admin/jeopardy/reset', hostAuth()); say('Partida reiniciada.', 'ok'); });
       }, 'link'),
@@ -1320,12 +1394,16 @@
   let sorteoSetup = { names: ['Equipo 1', 'Equipo 2', 'Equipo 3'] };
   let seenDraws = null; // cuántos nombres había la última vez que se dibujó (para anunciar solo el nuevo)
   let drawLock = 0; // hasta cuándo se espera la animación antes de dejar sacar otro nombre
+  let drawPopKey = null; // qué nombre (por número) ya se anunció, para no repetir la animación
+  let sorteoLatest = null;
   function renderSorteo(root, data, act) {
+    sorteoLatest = { root, data, act };
     music.quiet(false);
     music.hush(false);
     const sorteo = data.sorteo;
     if (!sorteo) {
       seenDraws = null;
+      drawPopKey = null;
       const nameInputs = sorteoSetup.names.map((value, i) => {
         const input = el('input', { value, maxLength: 40, ariaLabel: `Nombre del equipo ${i + 1}` });
         input.oninput = () => { sorteoSetup.names[i] = input.value; };
@@ -1347,7 +1425,7 @@
     }
     // Anuncio del nombre que acaba de salir (solo cuando sale uno nuevo, no al recargar la página).
     const last = sorteo.drawn.at(-1);
-    if (seenDraws !== null && sorteo.shown > seenDraws && last) drawLock = Date.now() + 3000;
+    if (seenDraws !== null && sorteo.shown > seenDraws && last) drawLock = Date.now() + 4000;
     seenDraws = sorteo.shown;
     const announcing = Date.now() < drawLock && last;
     const teamName = (id) => data.teams.find((t) => t.id === id)?.name ?? '';
@@ -1358,7 +1436,8 @@
       head.append(el('h3', { textContent: team.name, title: 'Toca para cambiar el nombre', onclick: rename }), button('✎', rename, 'soft small'));
       return el('div', { className: 'sorteo-team' },
       head,
-      el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id).map((x) => {
+      // Mientras la bola revela el nombre, todavía no aparece en su equipo (si no, se adelanta la sorpresa).
+      el('ul', {}, ...sorteo.drawn.filter((x) => x.team === team.id && !(announcing && x === last)).map((x) => {
         const isRep = data.turno?.reps?.[team.id] === x.name;
         const pickable = finished && !data.turno?.slots && !data.turno?.order;
         const item = el('li', { className: (x === last && !finished ? 'fresh' : '') + (isRep ? ' rep' : '') + (pickable ? ' pick' : ''), textContent: x.name });
@@ -1375,9 +1454,22 @@
     const waitingTurns = finished && !data.turno?.order;
     if (waitingTurns) next.disabled = true;
     if (lock > 0) { next.disabled = true; setTimeout(() => { next.disabled = waitingTurns; }, lock); }
-    const overlay = announcing ? el('div', { className: 'draw-pop', id: 'draw-pop' },
-      el('div', { className: 'draw-ball' }, el('strong', { textContent: last.name }), el('span', { textContent: `→ ${teamName(last.team)}` }))) : null;
-    if (overlay) setTimeout(() => document.getElementById('draw-pop')?.remove(), lock);
+    // El anuncio se pega al documento una sola vez por nombre (no dentro de la pantalla, que se redibuja cada 2 s
+    // y haría que la animación empezara otra vez).
+    if (announcing && drawPopKey !== sorteo.shown) {
+      drawPopKey = sorteo.shown;
+      document.getElementById('draw-pop')?.remove();
+      document.body.append(el('div', { className: 'draw-pop', id: 'draw-pop' },
+        el('div', { className: 'capsule' },
+          el('div', { className: 'half top' }),
+          el('div', { className: 'half bottom' }),
+          el('div', { className: 'paper' }, el('strong', { textContent: last.name }), el('span', { textContent: `→ ${teamName(last.team)}` })))));
+      setTimeout(() => {
+        document.getElementById('draw-pop')?.remove();
+        // Al terminar el anuncio se dibuja otra vez con lo más reciente, ya con el nombre en su equipo.
+        if (sorteoLatest?.root.isConnected) renderSorteo(sorteoLatest.root, sorteoLatest.data, sorteoLatest.act);
+      }, lock + 80); // un poco después del fin, para que ya no cuente como anuncio
+    }
     root.replaceChildren(
       el('h2', { className: 'center', textContent: 'Sorteo de equipos' }),
       el('div', { className: 'tombola-box' },
@@ -1385,8 +1477,7 @@
         el('p', { className: 'center big', textContent: finished ? (data.turno?.order ? '¡Todo listo!' : '¡Equipos listos!') : `Faltan ${sorteo.total - sorteo.shown}` }),
         el('div', { className: 'center' }, next)),
       el('div', { className: 'sorteo-teams' }, ...columns),
-      ...(finished ? [turnCard(data, act, true)] : []),
-      ...(overlay ? [overlay] : []));
+      ...(finished ? [turnCard(data, act, true)] : []));
   }
 
   // --- Asistente: pantalla privada del organizador (en su celular). Muestra la respuesta y califica; el tablero no la enseña ---
@@ -1603,7 +1694,7 @@
           const showPhoto = () => {
             const file = el('input', { type: 'file', accept: 'image/*', ariaLabel: 'Foto de la pregunta' });
             file.onchange = async () => {
-              try { clue.img = await shrinkPhoto(file.files[0]); say(); } catch (error) { say(error.message, 'error'); }
+              try { clue.img = await shrinkPhoto(file.files[0]); say(); } catch (error) { say(errorText(error), 'error'); }
               showPhoto();
             };
             photoBox.replaceChildren(

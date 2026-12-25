@@ -713,3 +713,41 @@ test('jeopardy: ya empezada la partida no se cambian los equipos hasta reiniciar
   assert.equal((await j('team-add', { name: 'Morados' })).status, 200, 'reiniciada, se pueden cambiar los equipos');
   assert.equal((await state()).teams.length, 4);
 });
+
+test('jeopardy: quien tira el dado le cambia el nombre a su equipo hasta que hay orden de turnos', async () => {
+  const { j, play, rojos, azules, state, store: storeOf } = await jeopardySetup();
+  const rename = (name, team) => play('team-rename', { name, pin: '1234', team });
+  assert.equal((await rename('Ana', 'Leones')).status, 409, 'todavía no la eligen');
+  await j('turn-rep', { team: rojos.id, name: 'Ana' });
+  await j('turn-rep', { team: azules.id, name: 'Beto' });
+  assert.equal((await rename('Ana', 'Leones')).teams.find((t) => t.id === rojos.id).name, 'Leones');
+  assert.equal((await rename('Beto', 'leones')).status, 409, 'no se repite el nombre');
+  assert.equal((await rename('Carla', 'Osos')).status, 409, 'quien no es representante no puede');
+  await j('turn-start', {});
+  assert.equal((await rename('Beto', 'Tigres')).teams.find((t) => t.id === azules.id).name, 'Tigres', 'también mientras se tiran los dados');
+  // Ya con orden de turnos (la partida empezó) no se cambia.
+  const { state: saved, version } = await storeOf.load('partida-1');
+  saved.turno.order = [rojos.id, azules.id];
+  await storeOf.save(saved, version, 'partida-1');
+  assert.equal((await rename('Ana', 'Pumas')).status, 409, 'la partida ya empezó');
+  assert.equal((await state()).teams.find((t) => t.id === rojos.id).name, 'Leones');
+});
+
+test('jeopardy: quien organiza la partida no juega en ella', async () => {
+  const { j, play, rojos, azules, state } = await jeopardySetup();
+  await j('turn-rep', { team: rojos.id, name: 'Ana' });
+  await j('organizer-set', { name: 'Ana', on: true });
+  let seen = await j('state', {});
+  assert.equal(seen.players.find((p) => p.name === 'Ana').team, null, 'al volverse organizadora sale de su equipo');
+  assert.equal(seen.turno.reps[rojos.id], undefined, 'y ya no tira el dado');
+  assert.equal((await play('join', { name: 'Ana', pin: '1234', team: azules.id })).status, 409, 'no se une a un equipo');
+  assert.equal((await j('assign', { name: 'Ana', team: azules.id })).status, 409, 'ni la asignan');
+  assert.equal((await j('turn-rep', { team: azules.id, name: 'Ana' })).status, 409, 'ni la eligen para el dado');
+  assert.equal((await j('teams-set', { names: ['A', 'B'], assign: { Ana: 0 } })).status, 409, 'ni al armar equipos');
+  await j('assign', { name: 'Carla', in: true, team: '' });
+  for (const name of ['Ana', 'Beto', 'Carla']) await j('group-set', { name, group: 1 });
+  const sorteo = await j('sorteo-start', { names: ['X', 'Y'] });
+  assert.equal(sorteo.sorteo.total, 2, 'la tómbola no la incluye');
+  seen = await state();
+  assert.ok(seen.teams.length >= 2);
+});
