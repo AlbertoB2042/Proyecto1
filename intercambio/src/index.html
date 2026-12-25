@@ -133,6 +133,11 @@
   .sorteo-team li.pick { cursor:pointer; }
   .sorteo-team li.rep { outline:2px solid #f5b301; outline-offset:-2px; border-radius:8px; background:#fff8e1; padding-left:8px; }
   .sorteo-team li.fresh { color:var(--accent); animation:pop .6s ease-out; }
+  .all-clues summary { cursor:pointer; font-weight:700; font-size:1.1rem; }
+  .all-clues h3 { margin:16px 0 4px; color:var(--accent); }
+  .all-clues .qa { padding:8px 0; border-top:1px solid var(--line); }
+  .all-clues .qa p { margin:2px 0; }
+  .all-clues .qa-a { font-weight:700; }
   @keyframes pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
   .draw-pop { position:fixed; inset:0; z-index:40; display:grid; place-items:center; background:rgba(30,20,50,.55); pointer-events:none; }
   /* Sale una bola de la tómbola, se abre en dos y de adentro sale un papel con el nombre y su equipo. */
@@ -1508,7 +1513,7 @@
         el('h3', { className: 'center', textContent: 'Sorteo de equipos' }),
         el('p', { className: 'center big', textContent: finished ? '¡Equipos listos!' : `Faltan ${sorteo.total - sorteo.shown}` }),
         last ? el('p', { className: 'center note', textContent: `Último: ${last.name} → ${data.teams.find((t) => t.id === last.team)?.name ?? ''}` }) : null,
-        row(Object.assign(button(finished ? '¡A jugar!' : '🎱 Sacar nombre', act(finished ? 'sorteo-end' : 'sorteo-next')), { disabled: finished && !data.turno?.order }))), finished ? turnCard(data) : null));
+        row(Object.assign(button(finished ? '¡A jugar!' : '🎱 Sacar nombre', act(finished ? 'sorteo-end' : 'sorteo-next')), { disabled: finished && !data.turno?.order }))), finished ? turnCard(data) : null, card(allClues(data))));
       return;
     }
     const nodes = [scoreboard(data, null), turnCard(data)];
@@ -1547,7 +1552,27 @@
       }
       nodes.push(card(...parts));
     }
+    nodes.push(card(allClues(data)));
     root.replaceChildren(el('div', { className: 'phone assistant' }, ...nodes));
+  }
+
+  // Menú plegable del Asistente con todas las preguntas y sus respuestas. Sigue abierto o cerrado aunque la pantalla se refresque.
+  let cluesOpen = false;
+  function allClues(data) {
+    const box = el('details', { className: 'all-clues' },
+      el('summary', { textContent: '📋 Todas las preguntas y respuestas' }),
+      ...data.board.categories.map((cat) => el('div', {},
+        el('h3', { textContent: cat.name }),
+        ...cat.clues.map((clue, r) => el('div', { className: 'qa' },
+          el('p', { className: 'note', textContent: `${(r + 1) * data.step} puntos` }),
+          el('p', { textContent: clue.q }),
+          el('p', { className: 'qa-a', textContent: `Respuesta: ${clue.a}` }),
+        )),
+      )),
+    );
+    box.open = cluesOpen;
+    box.ontoggle = () => { cluesOpen = box.open; };
+    return box;
   }
 
   // Al entrar, el organizador de la partida elige qué pantalla va a usar.
