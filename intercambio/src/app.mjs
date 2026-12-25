@@ -1,6 +1,7 @@
 import { randomBytes, randomInt, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { jeopardyRoutes, freshRecord, ADMIN_ONLY } from './jeopardy.mjs';
+import { triviaRoutes, triviaFresh, TRIVIA_ADMIN_ONLY } from './trivia.mjs';
 
 const PAGE = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 // Música del Tablero (electro swing, comprimida para caber en una respuesta de Lambda).
@@ -134,7 +135,7 @@ const adminView = (state) => ({
 /** Lee un registro; si todavía no existe, devuelve uno vacío. */
 async function load(store, id = 'intercambio') {
   const record = await store.load(id);
-  return { ...record, state: record.state ?? freshRecord(id) ?? emptyState() };
+  return { ...record, state: record.state ?? freshRecord(id) ?? triviaFresh(id) ?? emptyState() };
 }
 
 /**
@@ -278,6 +279,8 @@ routes['/api/register'] = async (store, body) => {
   await game.adopt(store, person.name).catch(console.error); // el juego no debe estorbar al registro
   return person;
 };
+const trivia = triviaRoutes({ AppError, transaction, asPerson, cleanName, nameKey, load });
+Object.assign(routes, trivia.routes);
 
 // Qué se intentaba hacer, para que un error inesperado diga en qué acción falló (y no un «algo falló» genérico).
 const ACTIONS = {
@@ -304,6 +307,12 @@ const ACTIONS = {
   'admin/jeopardy/timer-set': 'cambiar la duración de la cuenta', 'admin/jeopardy/timer-start': 'iniciar la cuenta',
   'admin/jeopardy/turn-rep': 'elegir quién tira el dado', 'admin/jeopardy/turn-start': 'empezar los dados',
   'admin/jeopardy/turn-reset': 'repetir los dados', 'admin/jeopardy/turn-next': 'pasar el turno',
+  'trivia/list': 'ver las trivias', 'trivia/state': 'actualizar la trivia', 'trivia/me': 'revisar tu cuenta',
+  'trivia/answer': 'mandar tu respuesta', 'admin/trivia/partidas': 'ver las trivias', 'admin/trivia/partida-create': 'crear la trivia',
+  'admin/trivia/partida-delete': 'borrar la trivia', 'admin/trivia/organizer-set': 'cambiar los organizadores de la trivia',
+  'admin/trivia/state': 'actualizar la trivia', 'admin/trivia/member-set': 'cambiar los jugadores de la trivia',
+  'admin/trivia/seconds-set': 'cambiar el tiempo por pregunta', 'admin/trivia/next': 'pasar a la siguiente pregunta',
+  'admin/trivia/reveal': 'mostrar la respuesta', 'admin/trivia/reset': 'reiniciar la trivia',
 };
 
 const SECURITY_HEADERS = {
@@ -340,7 +349,9 @@ export function createApp({ store, adminKey }) {
       if (path.startsWith('/api/admin/')) {
         // El panel del juego también lo puede usar un organizador del juego con su cuenta (nombre y contraseña).
         const asOrganizer = data.organizer && path.startsWith('/api/admin/jeopardy/') && !ADMIN_ONLY.has(path);
+        const asTriviaOrganizer = data.organizer && path.startsWith('/api/admin/trivia/') && !TRIVIA_ADMIN_ONLY.has(path);
         if (asOrganizer) await game.authorize(store, data.organizer, data);
+        else if (asTriviaOrganizer) await trivia.authorize(store, data.organizer, data);
         else checkAdmin(data.key, adminKey);
       }
       return json(200, await route(store, data));

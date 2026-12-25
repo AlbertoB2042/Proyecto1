@@ -162,8 +162,25 @@
   .plan-team ul { margin:6px 0 0; padding-left:18px; }
   .tiles { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
   @media (min-width:800px) { .tiles { grid-template-columns:repeat(3, minmax(0,1fr)); } }
-  @media (min-width:600px) { .tiles.four { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-  @media (min-width:1100px) { .tiles.four { grid-template-columns:repeat(4, minmax(0,1fr)); } }
+  @media (min-width:600px) { .tiles.five { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+  @media (min-width:900px) { .tiles.five { grid-template-columns:repeat(3, minmax(0,1fr)); } }
+  @media (min-width:1200px) { .tiles.five { grid-template-columns:repeat(5, minmax(0,1fr)); } }
+  /* Trivia: opciones de colores con su letra (en la pantalla y como botones en el celular). */
+  .narrow-box { max-width:640px; margin:0 auto; }
+  .tq { margin:10px 0 18px; text-align:center; font-size:clamp(1.4rem, 3.6vw, 2.8rem); font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+  .topts { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; margin:12px 0; }
+  .topt { display:flex; align-items:center; gap:12px; min-height:72px; padding:14px 16px; border:none; border-radius:14px; color:#fff; text-align:left; font-weight:700; font-size:clamp(1rem, 2.4vw, 1.7rem); line-height:1.2; box-shadow:0 4px 12px rgba(0,0,0,.18); overflow-wrap:anywhere; }
+  .phone .topts { grid-template-columns:minmax(0,1fr); }
+  .phone .topt { overflow-wrap:break-word; font-size:1.2rem; }
+  .topt b { flex:none; display:grid; place-items:center; width:1.9em; height:1.9em; border-radius:50%; background:rgba(255,255,255,.25); }
+  .topt span { flex:1; min-width:0; }
+  .topt.c0 { background:#dc2626; } .topt.c1 { background:#2563eb; } .topt.c2 { background:#d97706; } .topt.c3 { background:#16a34a; }
+  .topt.dim { opacity:.3; }
+  .topt.ok { outline:5px solid #facc15; outline-offset:3px; }
+  .topt .cnt { flex:none; font-style:normal; font-size:.9em; padding:2px 10px; border-radius:999px; background:rgba(0,0,0,.25); }
+  .tres { font-size:clamp(1.4rem, 5vw, 2.2rem); font-weight:700; }
+  .tres.good { color:#15803d; } .tres.bad { color:#b91c1c; }
+  .tstand strong { white-space:nowrap; }
   .dice-row { display:flex; flex-wrap:wrap; justify-content:center; gap:14px; margin:16px 0; }
   .dice-row .die { width:100px; height:100px; margin:0; padding:14px; }
   @media (min-width:600px) { .tiles.two { grid-template-columns:repeat(2, minmax(0,1fr)); max-width:640px; margin:0 auto; } }
@@ -271,6 +288,7 @@
   // Cada módulo pide su propio acceso aunque sea la misma cuenta: entrar a Jeopardy no abre el Intercambio ni al revés.
   let session = null;      // Jeopardy: { name, pin }
   let interSession = null; // Intercambio: { name, pin }
+  let triviaSession = null; // Trivia: { name, pin }
   let adminKey = null;
   // El panel del juego lo abre el organizador general (clave) o un organizador del juego (su cuenta).
   // Panel abierto: 'admin' = organizador del hub (clave general: registro, sorteo, equipos y preguntas, sin llevar la partida);
@@ -365,7 +383,11 @@
       home: () => showHome(),
       dados: () => showDados(),
       // Si ya entraste, la pantalla de acceso no tiene sentido: se va directo a donde ibas.
-      start: () => ((route.target === 'jeopardy' ? session : interSession) && !route.register ? { intercambio: goIntercambio, jeopardy: goJeopardy }[route.target]() : showStart(!!route.register, route.target)),
+      start: () => (route.target === 'jeopardy' ? session : route.target === 'trivia' ? triviaSession : interSession) && !route.register ? { intercambio: goIntercambio, jeopardy: goJeopardy, trivia: goTrivia }[route.target]() : showStart(!!route.register, route.target),
+      trivia: () => goTrivia(),
+      triviaplay: () => (triviaSession && route.p ? showTriviaPlay(route.p) : goTrivia()),
+      triviahost: () => (triviaSession && route.p ? showTriviaHost(route.p) : goTrivia()),
+      triviaadmin: () => (adminKey ? showTriviaAdmin() : showAdminLogin()),
       account: () => goIntercambio(),
       game: () => (route.p ? showGame(route.p, !!route.s) : session ? goJeopardy() : showPartidas()),
       partidas: () => (panel === 'admin' ? showPartidasAdmin() : back()),
@@ -385,6 +407,7 @@
   const sections = [
     { id: 'intercambio', text: '🎁 Intercambio', go: () => goIntercambio() },
     { id: 'jeopardy', text: '🎲 Jeopardy', go: () => goJeopardy() },
+    { id: 'trivia', text: '🧠 Trivia', go: () => goTrivia() },
     { id: 'dados', text: '⚅ Dados', go: () => showDados() },
     { id: 'organizador', text: '⚙️ Organizador', go: () => goOrganizador() },
   ];
@@ -528,7 +551,7 @@
 
   function logout() {
     setAssistant(false);
-    session = interSession = adminKey = panel = null;
+    session = interSession = triviaSession = adminKey = panel = null;
     showHome();
   }
 
@@ -539,14 +562,15 @@
     const tile = (icon, title, what, go) => el('button', { type: 'button', className: 'tile', onclick: () => { say(); go(); } },
       el('span', { className: 'icon', textContent: icon }), el('span', { className: 'title', textContent: title }), el('span', { className: 'what', textContent: what }));
     view.replaceChildren(
-      el('p', { className: 'center', textContent: (session ?? interSession) ? `Hola, ${(session ?? interSession).canonical ?? (session ?? interSession).name}` : adminKey ? 'Sesión de organizador' : 'Elige a dónde quieres ir' }),
-      el('div', { className: 'tiles four' },
+      el('p', { className: 'center', textContent: (session ?? interSession ?? triviaSession) ? `Hola, ${(session ?? interSession ?? triviaSession).canonical ?? (session ?? interSession ?? triviaSession).name}` : adminKey ? 'Sesión de organizador' : 'Elige a dónde quieres ir' }),
+      el('div', { className: 'tiles five' },
         tile('🎁', 'Intercambio', 'Regístrate, escribe tu lista de deseos y mira a quién te tocó.', goIntercambio),
         tile('🎲', 'Jeopardy', 'Elige tu equipo y toca el timbre.', goJeopardy),
+        tile('🧠', 'Trivia', 'Contesta en tu celular: gana quien acierta más rápido.', goTrivia),
         tile('⚅', 'Dados', 'Tira dados, sin entrar con tu cuenta.', showDados),
         tile('⚙️', 'Organizador', 'Sorteo, miembros, equipos y preguntas.', goOrganizador),
       ),
-      ...(session || interSession || adminKey ? [el('div', { className: 'center' }, button('Salir', () => { say(); logout(); }, 'link'))] : []),
+      ...(session || interSession || triviaSession || adminKey ? [el('div', { className: 'center' }, button('Salir', () => { say(); logout(); }, 'link'))] : []),
     );
   }
 
@@ -638,7 +662,7 @@
     const again = register ? field('Repite la contraseña', { ...pinProps, autocomplete: 'new-password' }) : null;
     const picker = register ? wishPicker({}) : null;
     const wishBlock = picker ? el('div', {}, el('p', { className: 'note', textContent: 'Elige al menos un regalo que te gustaría recibir (obligatorio).' }), ...picker.nodes) : null;
-    const why = { intercambio: 'Entra al intercambio', jeopardy: 'Entra a Jeopardy' }[target];
+    const why = { intercambio: 'Entra al intercambio', jeopardy: 'Entra a Jeopardy', trivia: 'Entra a la Trivia' }[target];
     view.replaceChildren(
       card(
         el('h2', { textContent: register ? 'Regístrate' : why }),
@@ -650,9 +674,11 @@
           // Se entra con solo una parte del nombre ("Alberto"); el juego reconoce a la persona por su nombre completo.
           credentials.canonical = data.name;
           if (target === 'jeopardy') session = credentials;
+          else if (target === 'trivia') triviaSession = credentials;
           else interSession = credentials;
           restoring = true; // la pantalla de acceso se reemplaza en el historial, para que "atrás" no vuelva a pedirte la contraseña
           if (target === 'jeopardy') goJeopardy();
+          else if (target === 'trivia') goTrivia();
           else showAccount(data);
           if (register) say('¡Listo, ya estás en la lista!', 'ok');
         }),
@@ -837,6 +863,7 @@
         ['equipos', '🧑‍🤝‍🧑 Equipos y jugadores', () => showTeams()],
         ['preguntas', '📝 Preguntas', openEditor],
       ] },
+      ...(panel === 'admin' ? [{ title: 'Trivia', items: [['trivias', '🧠 Trivias', () => showTriviaAdmin()]] }] : []),
       { title: 'Sesión', items: [['salir', '🚪 Salir', () => logout()]] },
     ];
     const nodes = groups.flatMap((group) => [
@@ -1834,6 +1861,252 @@
       window.scrollTo(0, y);
     };
     draw();
+  }
+
+  // ---------- Trivia ----------
+  // Todos contestan a la vez en su celular. La pantalla que se proyecta la lleva el organizador de la trivia con su cuenta;
+  // el organizador general (clave) solo crea las trivias y asigna organizador y jugadores.
+  const LETTERS = ['A', 'B', 'C', 'D'];
+  const triviaMe = () => triviaSession?.canonical ?? triviaSession?.name ?? '';
+  const triviaAuth = (p) => ({ organizer: { name: triviaSession.name, pin: triviaSession.pin }, p });
+
+  function goTrivia() {
+    if (!triviaSession) return showStart(false, 'trivia');
+    run(null, async () => {
+      // Quien organiza una trivia entra a su pantalla; los demás van a jugar.
+      const me = await api('trivia/me', triviaSession);
+      if (me.organizer) return showTriviaHost(me.partidas[0].id);
+      const { partidas } = await api('trivia/list', {});
+      const mine = partidas.filter((x) => x.players.some((n) => plain(n) === plain(triviaMe())));
+      if (mine.length === 1) return showTriviaPlay(mine[0].id);
+      leave();
+      setMenu('trivia');
+      track({ r: 'trivia' });
+      view.className = 'narrow';
+      view.replaceChildren(
+        card(el('h2', { textContent: '🧠 Trivia' }), el('p', { className: 'note', textContent: mine.length ? 'Elige a cuál entrar.' : 'Todavía no te asignan a una trivia; el organizador lo hará.' }),
+          ...mine.map((x) => button(x.name, () => { say(); showTriviaPlay(x.id); }, 'wide'))),
+        el('div', { className: 'center' }, button('Volver', () => { say(); showHome(); }, 'link')),
+      );
+    });
+  }
+
+  // Opciones con su letra y color. `opts`: { mark(i) → clase extra, extra(i) → nodo al final, onPick(i, e) }.
+  function optionNodes(cur, opts = {}) {
+    return el('div', { className: 'topts' }, ...cur.options.map((text, i) => {
+      const node = el(opts.onPick ? 'button' : 'div', { className: `topt c${i} ${opts.mark?.(i) ?? ''}`, ...(opts.onPick ? { type: 'button', onclick: (e) => opts.onPick(i, e) } : {}) },
+        el('b', { textContent: cur.options.length === 2 && text === 'Verdadero' ? '✔' : cur.options.length === 2 && text === 'Falso' ? '✘' : LETTERS[i] }),
+        el('span', { textContent: text }),
+        opts.extra?.(i) ?? null);
+      return node;
+    }));
+  }
+  const questionHead = (data, cur) => el('p', { className: 'note center', textContent: `Pregunta ${cur.n} de ${data.total} · Ronda ${cur.round} · ${cur.topic}` });
+  const placeOf = (data, name) => 1 + data.standings.filter((x) => x.score > (data.standings.find((s) => plain(s.name) === plain(name))?.score ?? 0)).length;
+  const standingsNode = (data, limit) => el('ul', { className: 'tstand' }, ...data.standings.slice(0, limit).map((x) =>
+    el('li', {}, el('span', { textContent: `${placeOf(data, x.name)}. ${x.name}` }), el('strong', { textContent: `${x.score} pts` }))));
+  // El podio de Jeopardy sirve igual: cada jugador es un «equipo» de una persona.
+  const triviaPodium = (data) => podiumNode({ teams: data.standings.map((x, i) => ({ id: String(i), name: x.name, score: x.score })), players: [] });
+
+  // --- Pantalla del organizador (la que se proyecta) ---
+  let triviaAuto = { key: null, timer: null };
+  function showTriviaHost(p) {
+    run(null, async () => {
+      const mine = (await api('trivia/me', triviaSession)).partidas;
+      leave();
+      setMenu('trivia');
+      track({ r: 'triviahost', p });
+      view.className = '';
+      const picker = mine.length > 1 ? el('select', { className: 'picker', onchange: (e) => showTriviaHost(e.target.value) }, ...mine.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === p }))) : null;
+      const content = el('div');
+      view.replaceChildren(
+        ...(picker ? [el('h2', {}, 'Trivia: ', picker)] : []),
+        content,
+        el('div', { className: 'center' }, button('Reiniciar trivia', (e) => {
+          if (confirm('Los puntos de todos vuelven a 0 y la trivia empieza otra vez desde la primera pregunta. ¿Reiniciar?')) run(e.target, async () => { await api('admin/trivia/reset', triviaAuth(p)); say('Trivia reiniciada.', 'ok'); tickNow?.(); });
+        }, 'link')),
+      );
+      startPoll(() => api('admin/trivia/state', triviaAuth(p)), (data, push) => renderTriviaHost(content, data, push));
+    });
+  }
+
+  function renderTriviaHost(root, data, push) {
+    const act = (path, extra) => (e) => run(e?.target, async () => push(await api('admin/trivia/' + path, { ...triviaAuth(data.id), ...extra })));
+    const cur = data.current;
+    setConfetti(data.done);
+    // Se muestra la respuesta sola cuando todos contestaron o cuando se acaba el tiempo.
+    const key = `${data.id}-${data.i}`;
+    if (cur?.status === 'open') {
+      const all = data.players.length > 0 && cur.answered.length >= data.players.length;
+      if (triviaAuto.key !== key || all) {
+        clearTimeout(triviaAuto.timer);
+        triviaAuto = { key, timer: setTimeout(() => { if (root.isConnected) act('reveal')(); }, all ? 900 : cur.timer.left + 300) };
+      }
+    } else {
+      clearTimeout(triviaAuto.timer);
+      triviaAuto = { key: null, timer: null };
+    }
+
+    if (data.done) {
+      root.replaceChildren(triviaPodium(data), card(el('h2', { textContent: 'Resultados' }), standingsNode(data)));
+      return;
+    }
+    if (data.i < 0) {
+      // Antes de empezar: jugadores y tiempo por pregunta.
+      const others = data.registered.filter((n) => !data.organizers.some((o) => plain(o) === plain(n)));
+      const chips = others.map((n) => {
+        const inside = data.players.some((x) => plain(x) === plain(n));
+        return button(n, act('member-set', { name: n, in: !inside }), 'chip' + (inside ? ' on' : ''));
+      });
+      const seconds = el('select', { ariaLabel: 'Tiempo por pregunta', onchange: () => act('seconds-set', { seconds: Number(seconds.value) })() },
+        ...[10, 15, 20, 30].map((n) => el('option', { value: String(n), textContent: `${n} segundos`, selected: n === data.seconds })));
+      const start = button('▶ Empezar trivia', act('next'), 'wide');
+      start.disabled = !data.players.length;
+      root.replaceChildren(el('div', { className: 'narrow-box' },
+        card(
+          el('h2', { className: 'center', textContent: `🧠 ${data.name}` }),
+          el('p', { className: 'center', textContent: `${data.total} preguntas. Todos contestan a la vez en su celular: acertar da de 500 a 1000 puntos, más mientras más rápido.` }),
+          el('label', {}, 'Tiempo por pregunta', seconds),
+          start,
+        ),
+        card(
+          el('h2', { textContent: `Jugadores: ${data.players.length}` }),
+          el('p', { className: 'note', textContent: 'Toca un nombre para meterlo o sacarlo. Quien organiza no juega.' }),
+          el('div', { className: 'chips' }, ...chips),
+        ),
+      ));
+      return;
+    }
+    if (!cur) {
+      root.replaceChildren(card(el('p', { className: 'center', textContent: 'Lista la siguiente pregunta.' }), button('Siguiente pregunta', act('next'), 'wide')));
+      return;
+    }
+    const results = cur.results ?? {};
+    const count = (i) => Object.values(results).filter((r) => r.c === i).length;
+    if (cur.status === 'open') {
+      root.replaceChildren(card(
+        questionHead(data, cur),
+        el('div', { className: 'tq', textContent: cur.q }),
+        optionNodes(cur),
+        timerNode(cur),
+        el('p', { className: 'center big', textContent: `Contestaron ${cur.answered.length} de ${data.players.length}` }),
+        el('div', { className: 'center' }, button('Mostrar respuesta', act('reveal'), 'soft')),
+      ));
+      return;
+    }
+    // Respuesta revelada: la correcta resaltada, cuántos eligieron cada opción y cómo va la tabla.
+    const gained = Object.entries(results).filter(([, r]) => r.pts > 0).sort((a, b) => b[1].pts - a[1].pts);
+    const last = cur.n >= data.total;
+    root.replaceChildren(
+      card(
+        questionHead(data, cur),
+        el('div', { className: 'tq', textContent: cur.q }),
+        optionNodes(cur, { mark: (i) => (i === cur.key ? 'ok' : 'dim'), extra: (i) => el('em', { className: 'cnt', textContent: `${count(i)}` }) }),
+        cur.note ? el('p', { className: 'center big', textContent: cur.note }) : null,
+        el('p', { className: 'center', textContent: gained.length ? `Acertaron: ${gained.map(([n, r]) => `${n} (+${r.pts})`).join(' · ')}` : 'Nadie acertó.' }),
+        el('div', { className: 'center' }, button(last ? '🏆 Ver resultados' : 'Siguiente pregunta ▶', act('next'))),
+      ),
+      card(el('h2', { textContent: 'Tabla' }), standingsNode(data, 10)),
+    );
+  }
+
+  // --- Celular del jugador ---
+  let triviaSent = null; // { key, c }: lo que mandó este celular (se ve al instante, sin esperar la actualización)
+  function showTriviaPlay(p) {
+    leave();
+    setMenu('trivia');
+    track({ r: 'triviaplay', p });
+    view.className = '';
+    const content = el('div');
+    view.replaceChildren(content);
+    startPoll(() => api('trivia/state', { p }), (data, push) => renderTriviaPlay(content, data, push));
+  }
+
+  function renderTriviaPlay(root, data, push) {
+    const me = triviaMe();
+    const cur = data.current;
+    const mine = data.standings.find((x) => plain(x.name) === plain(me));
+    const head = el('p', { className: 'center', textContent: mine ? `${data.name} · Tus puntos: ${mine.score} · Lugar ${placeOf(data, me)} de ${data.standings.length}` : data.name });
+    setConfetti(data.done);
+    const nodes = [head];
+    if (!mine) nodes.push(card(el('p', { className: 'center', textContent: 'No estás en esta trivia. Pídele al organizador que te agregue.' })));
+    else if (data.done) nodes.push(triviaPodium(data), card(el('p', { className: 'center big', textContent: `Quedaste en el lugar ${placeOf(data, me)} con ${mine.score} puntos.` })));
+    else if (data.i < 0 || !cur) nodes.push(card(el('p', { className: 'center big', textContent: 'Espera a que empiece la trivia. Mira la pantalla.' })));
+    else if (cur.status === 'open') {
+      const key = `${data.id}-${data.i}`;
+      const sent = cur.answered.some((n) => plain(n) === plain(me)) || triviaSent?.key === key;
+      nodes.push(card(
+        questionHead(data, cur),
+        el('div', { className: 'clue', textContent: cur.q }),
+        timerNode(cur),
+        sent
+          ? el('p', { className: 'center big', textContent: triviaSent?.key === key ? `✔ Contestaste ${LETTERS[triviaSent.c]}: ${cur.options[triviaSent.c]}. Espera a los demás.` : '✔ Ya contestaste. Espera a los demás.' })
+          : optionNodes(cur, { onPick: (c, e) => run(e.currentTarget, async () => {
+              root.querySelectorAll('button.topt').forEach((b) => { b.disabled = true; });
+              const next = await api('trivia/answer', { ...triviaSession, p: data.id, i: data.i, choice: c });
+              triviaSent = { key, c };
+              push(next);
+            }) }),
+      ));
+    } else {
+      const r = cur.results?.[mine.name];
+      const text = !r ? 'No contestaste a tiempo.' : r.pts > 0 ? `¡Correcto! +${r.pts} puntos` : 'Incorrecto.';
+      nodes.push(card(
+        questionHead(data, cur),
+        el('p', { className: `center tres ${r?.pts > 0 ? 'good' : 'bad'}`, textContent: text }),
+        el('p', { className: 'center', textContent: `La respuesta era: ${cur.options[cur.key]}` }),
+        cur.note ? el('p', { className: 'center note', textContent: cur.note }) : null,
+      ));
+    }
+    root.replaceChildren(el('div', { className: 'phone' }, ...nodes));
+  }
+
+  // --- Organizador general: crear trivias y asignar organizador y jugadores ---
+  function showTriviaAdmin() {
+    run(null, async () => drawTriviaAdmin(await api('admin/trivia/partidas', { key: adminKey })));
+  }
+  function drawTriviaAdmin(data) {
+    leave();
+    setMenu('organizador');
+    track({ r: 'triviaadmin' });
+    const y = window.scrollY;
+    const body = shell('trivias');
+    const reload = async () => drawTriviaAdmin(await api('admin/trivia/partidas', { key: adminKey }));
+    const act = (path, extra, done) => (e) => run(e.target, async () => {
+      await api('admin/trivia/' + path, { key: adminKey, ...extra });
+      await reload();
+      if (done) say(done, 'ok');
+    });
+    const name = field('Nombre de la trivia', { required: true, maxLength: 40 });
+    const cards = data.partidas.map((x) => {
+      const free = data.registered.filter((n) => !x.organizers.some((o) => plain(o) === plain(n)));
+      const pick = el('select', {}, el('option', { value: '', textContent: 'Elige a alguien…' }), ...free.map((n) => el('option', { value: n, textContent: n })));
+      return card(
+        el('h2', { textContent: x.name }),
+        el('p', { className: 'note', textContent: 'Organizador (la lleva con su cuenta y no juega):' }),
+        x.organizers.length
+          ? el('ul', {}, ...x.organizers.map((n) => el('li', {}, el('span', { textContent: n }), button('Quitar', act('organizer-set', { p: x.id, name: n, on: false }), 'soft small'))))
+          : el('p', { className: 'note', textContent: 'Todavía no tiene.' }),
+        el('div', { className: 'row' }, pick, button('Asignar', (e) => { if (pick.value) act('organizer-set', { p: x.id, name: pick.value, on: true })(e); }, 'small')),
+        el('p', { className: 'note', textContent: `Jugadores: ${x.players.length}. Toca un nombre para meterlo o sacarlo.` }),
+        el('div', { className: 'chips' }, ...free.map((n) => {
+          const inside = x.players.some((m) => plain(m) === plain(n));
+          return button(n, act('member-set', { p: x.id, name: n, in: !inside }), 'chip' + (inside ? ' on' : ''));
+        })),
+        el('div', { className: 'row' }, button('Eliminar', (e) => {
+          if (confirm(`¿Eliminar la trivia «${x.name}»?`)) act('partida-delete', { p: x.id }, 'Trivia eliminada.')(e);
+        }, 'soft small')),
+      );
+    });
+    body.replaceChildren(
+      card(el('h2', { textContent: 'Nueva trivia' }), form([name.node], 'Crear trivia', async () => {
+        await api('admin/trivia/partida-create', { key: adminKey, name: name.input.value });
+        await reload();
+        say('Trivia creada. Asígnale un organizador y jugadores.', 'ok');
+      })),
+      el('div', { className: 'cat-grid' }, ...cards),
+    );
+    window.scrollTo(0, y);
   }
 
   history.replaceState({ r: 'home' }, '');

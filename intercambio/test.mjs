@@ -751,3 +751,56 @@ test('jeopardy: quien organiza la partida no juega en ella', async () => {
   seen = await state();
   assert.ok(seen.teams.length >= 2);
 });
+
+test('trivia: todos contestan a la vez, puntos por acertar y rapidez, el organizador no juega', async () => {
+  const { QUESTIONS } = await import('./src/trivia-preguntas.mjs');
+  const { pointsFor } = await import('./src/trivia.mjs');
+  const { call, admin } = setup();
+  for (const name of ['Ana', 'Beto', 'Carla', 'Dani']) await call('register', { name, pin: '1234' });
+  const { partidas } = await admin('trivia/partida-create', { name: 'Navidad' });
+  const p = partidas[0].id;
+  await admin('trivia/organizer-set', { p, name: 'Carla', on: true });
+  const org = (path, data) => call(`admin/trivia/${path}`, { organizer: { name: 'Carla', pin: '1234' }, p, ...data });
+  assert.equal((await call('admin/trivia/partida-create', { organizer: { name: 'Carla', pin: '1234' }, name: 'Otra' })).status, 401, 'crear trivias es solo del organizador general');
+  assert.equal((await call('admin/trivia/next', { organizer: { name: 'Ana', pin: '1234' }, p })).status, 403, 'quien no organiza no la lleva');
+  assert.equal((await org('next')).status, 409, 'sin jugadores no empieza');
+  for (const name of ['Ana', 'Beto']) await org('member-set', { name, in: true });
+  assert.equal((await org('member-set', { name: 'Carla', in: true })).status, 409, 'quien organiza no juega');
+  assert.equal((await org('member-set', { name: 'Nadie', in: true })).status, 404);
+
+  const first = await org('next');
+  assert.equal(first.current.n, 1);
+  const q = QUESTIONS[0];
+  const pub = await call('trivia/state', { p });
+  assert.equal(pub.current.key, undefined, 'la respuesta no sale antes de tiempo');
+  assert.equal(pub.current.q, q.q);
+  const answer = (name, choice, i = 0) => call('trivia/answer', { name, pin: '1234', p, i, choice });
+  assert.equal((await answer('Ana', q.key)).status, 200);
+  assert.equal((await answer('Ana', q.key)).status, 409, 'una sola respuesta por pregunta');
+  assert.equal((await answer('Beto', (q.key + 1) % q.options.length)).status, 200);
+  assert.equal((await answer('Carla', q.key)).status, 409, 'quien organiza no contesta');
+  assert.equal((await answer('Dani', q.key)).status, 403, 'quien no está en la trivia no contesta');
+  assert.equal((await answer('Ana', 9)).status, 409);
+  assert.deepEqual((await call('trivia/state', { p })).current.answered.sort(), ['Ana', 'Beto']);
+  assert.equal((await org('next')).status, 409, 'no se pasa sin mostrar la respuesta');
+
+  const shown = await org('reveal');
+  assert.equal(shown.current.key, q.key);
+  const ana = shown.standings.find((x) => x.name === 'Ana');
+  assert.ok(ana.score >= 500 && ana.score <= 1000, `acertar da entre 500 y 1000 (${ana.score})`);
+  assert.equal(shown.standings.find((x) => x.name === 'Beto').score, 0);
+  assert.equal(shown.standings[0].name, 'Ana');
+  assert.equal(shown.current.results.Beto.pts, 0);
+  assert.equal((await org('reveal')).standings[0].score, ana.score, 'mostrar otra vez no suma de nuevo');
+  assert.equal((await answer('Beto', q.key)).status, 409, 'ya cerrada no se contesta');
+  assert.equal(pointsFor(0, 20000), 1000);
+  assert.equal(pointsFor(20000, 20000), 500);
+
+  assert.equal((await org('next')).current.n, 2);
+  assert.equal((await answer('Ana', 0, 0)).status, 409, 'la respuesta de una pregunta pasada no cuenta');
+  assert.equal((await org('seconds-set', { seconds: 7 })).status, 400);
+  assert.equal((await org('seconds-set', { seconds: 10 })).seconds, 10);
+  const reset = await org('reset');
+  assert.equal(reset.i, -1);
+  assert.ok(reset.standings.every((x) => x.score === 0));
+});
